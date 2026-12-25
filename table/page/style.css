@@ -305,9 +305,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 
 /* Dialogs. */
 dialog {
-  width: min(460px, calc(100vw - 24px));
+  width: min(510px, calc(100vw - 24px));
   max-height: calc(100% - 24px);
-  padding: 20px 22px;
+  padding: 16px 22px;
   border: 1px solid var(--brass);
   border-radius: 14px;
   background: linear-gradient(#432819, #28160e);
@@ -315,9 +315,9 @@ dialog {
   box-shadow: 0 20px 60px #000c;
 }
 dialog::backdrop { background: #0a0503a6; }
-fieldset { margin: 14px 0 0; padding: 0; border: 0; }
+fieldset { margin: 10px 0 0; padding: 0; border: 0; }
 legend { padding: 0; font-weight: 600; color: var(--brass); }
-label { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 0; line-height: 1.3; cursor: pointer; }
+label { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 0; line-height: 1.3; cursor: pointer; }
 .field { justify-content: space-between; gap: 14px; margin-top: 6px; cursor: default; }
 input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--brass); }
 select, textarea, input:not([type="checkbox"], [type="radio"]) {
