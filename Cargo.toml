@@ -1,11 +1,19 @@
 [workspace]
-members = ["bindings", "bots", "engine"]
+members = ["bindings", "bots", "engine", "table"]
 default-members = ["bots", "engine"]
 resolver = "3"
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# For the page: small, because the page carries the whole engine.
+[profile.page]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
 
 [profile.test]
 opt-level = 2

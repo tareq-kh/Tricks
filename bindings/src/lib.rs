@@ -12,18 +12,6 @@ fn refuse(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
-fn phase_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Deal => "deal",
-        Phase::Choose => "choose",
-        Phase::Redeal => "redeal",
-        Phase::Double => "double",
-        Phase::Tricks => "tricks",
-        Phase::Layout => "layout",
-        Phase::Over => "over",
-    }
-}
-
 /// The attributes of `trix.Rules`, which has already checked them.
 #[derive(FromPyObject)]
 struct Rules {
@@ -84,7 +72,7 @@ impl Match {
 
     #[getter]
     fn phase(&self) -> &'static str {
-        phase_name(self.0.state.phase)
+        self.0.state.phase.name()
     }
 
     #[getter]
@@ -152,7 +140,7 @@ impl Match {
         let left = Contract::ALL.into_iter().filter(|&c| view.used >> c as u8 & 1 == 0);
         let dict = PyDict::new(py);
         dict.set_item("seat", view.seat)?;
-        dict.set_item("phase", phase_name(view.phase))?;
+        dict.set_item("phase", view.phase.name())?;
         dict.set_item("to_move", view.to_move)?;
         dict.set_item("asked", view.asked)?;
         dict.set_item("deal", view.deal)?;

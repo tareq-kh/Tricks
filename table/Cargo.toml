@@ -1,0 +1,15 @@
+[package]
+name = "trix-table"
+version = "0.1.0"
+edition = "2024"
+description = "The game behind the page, as WebAssembly"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+trix-bots = { path = "../bots" }
+trix-engine = { path = "../engine" }

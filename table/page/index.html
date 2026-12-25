@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trix card table</title>
+<meta name="claude:search" content="A table for the four-player card game Trix (تركس, also written Trex or Tricks), played in the Levant and the Gulf. You play a full match of 20 deals with the mouse or by touch against three computer players: King of Hearts, Queens, Diamonds, Ltoosh and Trix, with doubling. Green felt in an inlaid wooden frame, with a squared notebook that keeps the score. You can take moves back, replay a deal, show all four hands and change the house rules.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playpen+Sans+Arabic:wght@400..700&family=Readex+Pro:wght@400..700&family=Reem+Kufi:wght@400..700&display=swap">
+<style>
+/* include style.css */
+/* include cards.css */
+</style>
+</head>
+<body>
+<!-- include art.svg -->
+
+<header>
+  <h1>Trix <span lang="ar">تركس</span></h1>
+  <nav id="nav">
+    <button id="new">New match</button>
+    <button id="replay">Replay deal</button>
+    <button id="last">Last trick</button>
+    <button id="open-hands" aria-pressed="false">Show hands</button>
+    <button id="save">Save or load</button>
+    <button id="settings">Settings</button>
+  </nav>
+  <button id="scores" class="narrow">Scores</button>
+  <button id="menu" class="phone" aria-expanded="false" aria-controls="nav">Menu</button>
+</header>
+
+<main>
+  <section id="frame" aria-label="Table">
+    <div id="felt">
+      <div id="slots"></div>
+      <div id="plaque" hidden><b lang="ar"></b><b class="english"></b><span></span></div>
+      <p id="progress"></p>
+      <svg id="center" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#star" x="-10" y="-10" width="20" height="20"/></svg>
+      <div id="cards"></div>
+      <div id="bar">
+        <button id="hint">Hint</button>
+        <p id="status"></p>
+        <button id="back">Take back</button>
+      </div>
+      <div id="panel" hidden></div>
+    </div>
+  </section>
+
+  <aside id="pad" aria-label="Score sheet">
+    <table>
+      <thead></thead>
+      <tbody></tbody>
+      <tfoot></tfoot>
+    </table>
+    <button id="close-pad" class="narrow">Back to the table</button>
+  </aside>
+</main>
+
+<dialog id="new-dialog" aria-labelledby="new-title">
+  <form method="dialog">
+    <h2 id="new-title">New match</h2>
+    <fieldset>
+      <legend>House rules</legend>
+      <label><input type="checkbox" id="rule-doubling"> <span>K♥ and queens can be doubled</span></label>
+      <label><input type="checkbox" id="rule-redeal"> <span>New cards in Trix for a hand of 2s</span></label>
+      <label><input type="checkbox" id="rule-own_double_pays_leader"> <span>Winning your own doubled card costs double and pays whoever led</span></label>
+      <label><input type="checkbox" id="rule-free_heart_leads"> <span>Hearts may be led at any time in King of Hearts</span></label>
+      <label><input type="checkbox" id="rule-forced_discard"> <span>If you cannot follow suit, you must throw a penalty card</span></label>
+      <label><input type="checkbox" id="rule-swapped_points"> <span>Diamonds cost 15 each and tricks 10 each</span></label>
+      <label><input type="checkbox" id="rule-stop_early"> <span>A deal ends once no points are left to win</span></label>
+      <label class="field"><span>Order of contracts</span>
+        <select id="rule-order">
+          <option value="">Any order</option>
+          <option value="trix,queens,king,diamonds,ltoosh">Trix, Queens, King, Diamonds, Ltoosh</option>
+          <option value="king,queens,diamonds,ltoosh,trix">King, Queens, Diamonds, Ltoosh, Trix</option>
+        </select>
+      </label>
+    </fieldset>
+    <label class="field"><span>Match number</span> <input id="seed" inputmode="numeric" autocomplete="off" placeholder="Random"></label>
+    <p class="note">The same number always deals the same cards.</p>
+    <div class="buttons"><button id="start" value="start" class="main" autofocus>Start</button><button value="">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="save-dialog" aria-labelledby="save-title">
+  <form method="dialog">
+    <h2 id="save-title">Save or load</h2>
+    <p>This text is the whole match. Keep it anywhere, and paste one here to load it.</p>
+    <textarea id="match-text" rows="6" spellcheck="false" aria-label="The match as text"></textarea>
+    <p id="save-note" class="note" role="status"></p>
+    <div class="buttons"><button type="button" id="copy" class="main" autofocus>Copy</button><button type="button" id="load">Load this text</button><button value="">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <fieldset>
+      <legend>Speed of the other players</legend>
+      <div class="choices">
+        <label><input type="radio" name="speed" value="slow"> <span>Slow</span></label>
+        <label><input type="radio" name="speed" value="normal"> <span>Normal</span></label>
+        <label><input type="radio" name="speed" value="fast"> <span>Fast</span></label>
+        <label><input type="radio" name="speed" value="instant"> <span>At once</span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Seats you play yourself</legend>
+      <div class="choices">
+        <label><input type="checkbox" name="person" value="0"> <span>You</span></label>
+        <label><input type="checkbox" name="person" value="1"> <span>Right</span></label>
+        <label><input type="checkbox" name="person" value="2"> <span>Across</span></label>
+        <label><input type="checkbox" name="person" value="3"> <span>Left</span></label>
+      </div>
+      <p class="note">The rule-based player takes the others. A seat you play shows its cards.</p>
+    </fieldset>
+    <div class="buttons"><button value="" class="main">Done</button></div>
+  </form>
+</dialog>
+
+<p id="news" class="hidden" aria-live="polite"></p>
+
+<script type="text/plain" id="engine">/* include engine */</script>
+<script>
+/* include cards.js */
+/* include engine.js */
+/* include layout.js */
+/* include table.js */
+/* include play.js */
+</script>
+</body>
+</html>

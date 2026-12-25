@@ -31,6 +31,20 @@ pub enum Phase {
     Over,
 }
 
+impl Phase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Deal => "deal",
+            Phase::Choose => "choose",
+            Phase::Redeal => "redeal",
+            Phase::Double => "double",
+            Phase::Tricks => "tricks",
+            Phase::Layout => "layout",
+            Phase::Over => "over",
+        }
+    }
+}
+
 /// Why something was refused. The game is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

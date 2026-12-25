@@ -1,0 +1,40 @@
+/* The cards. Colours: the ink of the suit, two colours for clothes, and gold. */
+.face {
+  --ink: #1c1d24;
+  --main: #27406e;
+  --second: #a8323a;
+  --gold: #d8a13a;
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: var(--ink);
+}
+.face.red {
+  --ink: #c11f2e;
+  --main: #b02a35;
+  --second: #1c6a66;
+}
+.face .rank { font: 600 30px var(--sans); text-anchor: middle; }
+.face .rank.ten { font-size: 25px; letter-spacing: -2.5px; }
+.face .halo { fill: none; stroke: var(--gold); stroke-width: 0.35; }
+.face .ground { fill: #f7efdc; }
+.face .edge { fill: none; stroke: var(--main); stroke-width: 1.2; }
+.face .belt { fill: var(--gold); }
+
+.robe { fill: var(--main); }
+.trim, .gold { fill: var(--gold); }
+.scarf, .shirt { fill: #fffdf6; stroke: #2a1d18; stroke-width: 0.7; }
+.veil { fill: #fffaf0; stroke: var(--main); stroke-width: 1.6; }
+.check { fill: none; stroke: var(--main); stroke-width: 0.9; }
+.skin { fill: #e3b088; }
+.hair { fill: #33211b; }
+.eye { fill: #23150f; }
+.line { fill: none; stroke: #33211b; stroke-width: 0.9; stroke-linecap: round; }
+.mouth { fill: none; stroke: #b8735f; stroke-width: 0.9; stroke-linecap: round; }
+.lips { fill: #b5383c; }
+.cord { fill: none; stroke: #17120f; stroke-width: 2.4; stroke-linecap: round; }
+.cord.thin { stroke-width: 0.9; }
+.band { fill: none; stroke: var(--gold); stroke-width: 2.2; }
+.panel { fill: var(--second); }
+.stitch { fill: none; stroke: var(--gold); stroke-width: 1.1; }
+.tarboosh { fill: #a81f2b; stroke: #6d1119; stroke-width: 0.6; }
