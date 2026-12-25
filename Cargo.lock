@@ -219,6 +219,14 @@ version = "0.1.0"
 dependencies = [
  "numpy",
  "pyo3",
+ "trix-bots",
+ "trix-engine",
+]
+
+[[package]]
+name = "trix-bots"
+version = "0.1.0"
+dependencies = [
  "trix-engine",
 ]
 

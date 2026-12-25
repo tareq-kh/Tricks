@@ -147,6 +147,13 @@ class Match:
         """Plays a move, by number or by name, for the seat to move."""
         self._match.play(Move[move] if isinstance(move, str) else move)
 
+    def bot_move(self) -> Move:
+        """The move that a simple rule-based player would make for the seat to move.
+
+        It uses only what that seat may know.
+        """
+        return Move(self._match.bot_move())
+
     def view(self, seat: int) -> View:
         """What this seat may know now."""
         view = self._match.view(seat)

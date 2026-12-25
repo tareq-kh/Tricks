@@ -1,0 +1,9 @@
+[package]
+name = "trix-bots"
+version = "0.1.0"
+edition = "2024"
+description = "Players for Trix"
+publish = false
+
+[dependencies]
+trix-engine = { path = "../engine" }

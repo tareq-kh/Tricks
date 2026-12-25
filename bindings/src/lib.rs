@@ -135,6 +135,15 @@ impl Match {
         self.0.results.iter().map(line).collect()
     }
 
+    /// What the rule-based player would do for the seat to move.
+    fn bot_move(&self) -> PyResult<u8> {
+        let state = &self.0.state;
+        if state.phase == Phase::Over {
+            return Err(PyValueError::new_err("the match is over"));
+        }
+        Ok(trix_bots::choose(&self.0.view(state.to_move), state.legal()))
+    }
+
     fn view<'py>(&self, py: Python<'py>, seat: usize) -> PyResult<Bound<'py, PyDict>> {
         if seat > 3 {
             return Err(PyValueError::new_err("seats are numbered 0 to 3"));

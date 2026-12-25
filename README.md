@@ -24,6 +24,8 @@ print(match.scores)
 
 The same seed always deals the same cards. `match.play("7H")` plays a card by its name, and `match.save()` turns the match into text that `trix.Match.load` can replay.
 
+`match.bot_move()` is what a simple rule-based player would do. It uses only what the player to move may know, and wins about 660 points a match against three players who pick at random.
+
 `match.to_move` says whose turn it is, and `match.view(seat)` is everything one player may know. Never read the turn from a view: it hides when another player is deciding in secret.
 
 ## Play thousands of matches at once
@@ -67,6 +69,7 @@ Both versions must always agree. They are compared after every move on the same 
 | Folder | What is in it |
 | --- | --- |
 | `engine` | The rules, in Rust |
+| `bots` | The rule-based player, in Rust |
 | `bindings`, `python` | The Python package `trix` |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
 | `tests` | Tests for the package, and the comparison of both engines |

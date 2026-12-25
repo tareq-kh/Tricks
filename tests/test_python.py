@@ -81,6 +81,20 @@ def test_a_view_shows_your_own_cards_only():
             assert others - set(view.could_hold[other]) <= {Move["7H"]}
 
 
+def test_the_rule_based_player_beats_random_ones():
+    chooser = random.Random(8)
+    total = 0
+    for seed in range(40):
+        match, bot = trix.Match(seed), seed % 4
+        while not match.over:
+            move = match.bot_move() if match.to_move == bot else chooser.choice(match.legal())
+            match.play(move)
+        total += match.scores[bot]
+    assert total / 40 > 500
+    with pytest.raises(ValueError):
+        match.bot_move()
+
+
 def test_house_rules_are_checked():
     with pytest.raises(ValueError):
         trix.Rules(contract_order=("king",) * 5)
