@@ -1,13 +1,26 @@
 //! Python access to the engine. The package `trix` wraps this module in friendlier types.
 
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use trix_bots::arena::{self, Player};
+use trix_bots::inputs::{History, inputs, swaps};
+use trix_bots::network::{self, Memory, PARTS, SIZES};
+use trix_bots::practice::{self, Exercise, Habits, Team};
 use trix_bots::search::{self, Search};
 use trix_engine::cards::Cards;
 use trix_engine::moves;
 use trix_engine::{self as engine, Contract, Error, Phase, State, View, shuffle};
+
+/// The lower and the higher half, because JAX prefers 32-bit numbers.
+fn halves(word: u64) -> [u32; 2] {
+    [word as u32, (word >> 32) as u32]
+}
 
 fn refuse(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -124,20 +137,38 @@ impl Match {
         self.0.results.iter().map(line).collect()
     }
 
-    /// What the search bot would do for the seat to move. With 0 deals, it is the rule-based one.
-    fn bot_move(&self, py: Python, deals: u32) -> PyResult<u8> {
+    /// What the search bot would do for the seat to move. With 0 deals, it is what its guide would
+    /// do: the network, or the rule-based player without one.
+    #[pyo3(signature = (deals, network=None))]
+    fn bot_move(&self, py: Python, deals: u32, network: Option<&Network>) -> PyResult<u8> {
         let (view, legal) = self.turn()?;
-        Ok(py.detach(|| search::choose(&view, legal, deals)))
+        let guide = network.map(|network| network.0.clone());
+        Ok(py.detach(|| search::choose(&view, legal, deals, &guide)))
     }
 
     /// The points that the search bot expects from every legal move.
-    fn expected_points(&self, py: Python, deals: u32) -> PyResult<Vec<(u8, f64)>> {
+    #[pyo3(signature = (deals, network=None))]
+    fn expected_points(
+        &self,
+        py: Python,
+        deals: u32,
+        network: Option<&Network>,
+    ) -> PyResult<Vec<(u8, f64)>> {
         let (view, legal) = self.turn()?;
+        let guide = network.map(|network| network.0.clone());
         Ok(py.detach(|| {
-            let mut search = Search::new(&view, legal);
+            let mut search = Search::new(&view, legal, guide);
             search.think(deals);
             search.points().collect()
         }))
+    }
+
+    /// What a network sees when the seat to move decides: which of the networks it is, and its
+    /// inputs as one bit each in 32-bit numbers.
+    fn inputs(&self) -> PyResult<(usize, Vec<u32>)> {
+        let (view, legal) = self.turn()?;
+        let words = inputs(&view, &History::new(&view), legal);
+        Ok((network::part(&view), words.into_iter().flat_map(halves).collect()))
     }
 
     fn view<'py>(&self, py: Python<'py>, seat: usize) -> PyResult<Bound<'py, PyDict>> {
@@ -376,9 +407,127 @@ fn move_names() -> Vec<String> {
     (0..64).map(moves::name).collect()
 }
 
+/// A trained network, from the bytes of its file.
+#[pyclass(frozen)]
+struct Network(Arc<network::Network>);
+
+#[pymethods]
+impl Network {
+    #[new]
+    fn new(file: &[u8]) -> PyResult<Self> {
+        let network = network::Network::new(file).map_err(PyValueError::new_err)?;
+        Ok(Network(Arc::new(network)))
+    }
+
+    /// Reads the file that `trix.train` writes.
+    #[staticmethod]
+    fn load(file: PathBuf) -> PyResult<Self> {
+        Network::new(&std::fs::read(file)?)
+    }
+
+    /// The points that the network expects from every legal move of the player to move, from now
+    /// until the end of the deal. For a contract, it is how much better than the average player
+    /// it goes, in this deal and in the owner's later ones.
+    fn values(&self, game: &Match) -> PyResult<Vec<(u8, f32)>> {
+        let (view, legal) = game.turn()?;
+        Ok(self.0.values(&view, &History::new(&view), legal, &mut Memory::default()).collect())
+    }
+}
+
+/// Players who practise in the background, for `trix.train`.
+#[pyclass(frozen)]
+struct Practice(practice::Practice);
+
+type Table<'py, T> = Bound<'py, PyArray2<T>>;
+
+#[pymethods]
+impl Practice {
+    /// The rule-based player takes all seats at first.
+    #[new]
+    fn new(threads: usize, seed: u64, exercises: f64, random_moves: f64, older: f64) -> Self {
+        let habits = Habits { exercises, random_moves, older };
+        Practice(practice::Practice::start(threads, seed, habits, Team::default()))
+    }
+
+    /// Lets these networks play from now on. The newest opponent is the last one.
+    fn change(&self, learner: &Network, opponents: Vec<PyRef<Network>>) {
+        let opponents = opponents.iter().map(|network| network.0.clone()).collect();
+        self.0.change(Team { learner: Some(learner.0.clone()), opponents });
+    }
+
+    /// Waits up to a second for this many exercises for one network. Returns which network they
+    /// are for, their inputs and legal moves as one bit each in 32-bit numbers, and the points
+    /// that every move brought.
+    #[allow(clippy::type_complexity)]
+    fn take<'py>(
+        &self,
+        py: Python<'py>,
+        count: usize,
+    ) -> PyResult<Option<(usize, Table<'py, u32>, Table<'py, u32>, Table<'py, i16>)>> {
+        let Some((part, exercises)) = py.detach(|| self.0.take(count, Duration::from_secs(1)))
+        else {
+            return Ok(None);
+        };
+        fn table<'py, T: numpy::Element, I: Iterator<Item = T>>(
+            py: Python<'py>,
+            exercises: &[Exercise],
+            row: impl Fn(&Exercise) -> I,
+        ) -> PyResult<Table<'py, T>> {
+            let flat: Vec<T> = exercises.iter().flat_map(row).collect();
+            let width = flat.len() / exercises.len();
+            PyArray1::from_vec(py, flat).reshape([exercises.len(), width])
+        }
+        let inputs = table(py, &exercises, |one| one.inputs.into_iter().flat_map(halves))?;
+        let legal = table(py, &exercises, |one| halves(one.legal).into_iter())?;
+        let points = table(py, &exercises, |one| one.points.into_iter())?;
+        Ok(Some((part, inputs, legal, points)))
+    }
+
+    /// How many matches have been started.
+    #[getter]
+    fn matches(&self) -> u64 {
+        self.0.matches()
+    }
+}
+
+/// How the suits can change places: the new suit of each suit, and where that takes every input
+/// and every move.
+#[pyfunction]
+fn suit_swaps(py: Python) -> PyResult<(Table<i32>, Table<i32>, Table<i32>)> {
+    let swaps = swaps();
+    let table = |flat: Vec<i32>| {
+        let width = flat.len() / swaps.len();
+        PyArray1::from_vec(py, flat).reshape([swaps.len(), width])
+    };
+    let suits = swaps.iter().flat_map(|swap| swap.suits.map(i32::from)).collect();
+    let inputs = swaps.iter().flat_map(|swap| swap.inputs.iter().map(|&i| i as i32)).collect();
+    let moves = swaps.iter().flat_map(|swap| swap.moves.iter().map(|&i| i as i32)).collect();
+    Ok((table(suits)?, table(inputs)?, table(moves)?))
+}
+
+/// Lets a player play against three of another kind, as the program `arena` does. Returns the
+/// share of the matches it won in percent and its points per match, each with its margin.
+#[pyfunction]
+fn compare(py: Python, one: &str, others: &str, matches: u64) -> PyResult<[(f64, f64); 2]> {
+    if matches < 2 {
+        return Err(PyValueError::new_err("play at least 2 matches"));
+    }
+    let [one, others] = [Player::new(one), Player::new(others)];
+    let (one, others) =
+        (one.map_err(PyValueError::new_err)?, others.map_err(PyValueError::new_err)?);
+    let report = py.detach(|| arena::compare(&one, &others, matches));
+    Ok([report.wins, report.points].map(|average| (average.value, average.margin)))
+}
+
 #[pymodule]
 fn _engine(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Match>()?;
     module.add_class::<Tables>()?;
+    module.add_class::<Network>()?;
+    module.add_class::<Practice>()?;
+    module.add("LAYERS", SIZES)?;
+    module.add("PARTS", PARTS)?;
+    module.add_function(wrap_pyfunction!(compare, module)?)?;
+    module.add_function(wrap_pyfunction!(suit_swaps, module)?)?;
     module.add_function(wrap_pyfunction!(move_names, module)?)
 }

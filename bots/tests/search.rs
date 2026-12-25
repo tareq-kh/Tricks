@@ -11,7 +11,7 @@ fn points(seed: u64, bot: usize, rules: Rules, deals: u32) -> i32 {
     while game.state.phase != Phase::Over {
         let (view, legal) = (game.view(game.state.to_move), game.state.legal());
         let mv = match view.seat == bot {
-            true => search::choose(&view, legal, deals),
+            true => search::choose(&view, legal, deals, &None),
             false => simple::choose(&view, legal),
         };
         game.play(mv).unwrap();
@@ -60,7 +60,7 @@ fn the_same_turn_always_gets_the_same_answer() {
     while game.state.phase != Phase::Over {
         let (view, legal) = (game.view(game.state.to_move), game.state.legal());
         let think = || {
-            let mut search = Search::new(&view, legal);
+            let mut search = Search::new(&view, legal, None);
             search.think(5);
             search
         };

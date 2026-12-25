@@ -92,7 +92,7 @@ pub extern "C" fn simple_move() -> Move {
 pub extern "C" fn think(deals: u32) -> Move {
     with(|table| {
         let state = &table.game.state;
-        let begin = || Search::new(&table.game.view(state.to_move), state.legal());
+        let begin = || Search::new(&table.game.view(state.to_move), state.legal(), None);
         let search = table.search.get_or_insert_with(begin);
         search.think(deals);
         search.best()

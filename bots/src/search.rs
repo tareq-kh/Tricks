@@ -1,42 +1,60 @@
 //! A player that thinks ahead.
 //!
 //! It deals the cards it cannot see, so that they fit what it knows and explain what the others
-//! did. Then it plays that deal to its end once for each of its moves, with the rule-based player
-//! in all four seats. After many such deals, it makes the move that brought the most points on
-//! average.
+//! did. Then it plays that deal to its end once for each of its moves, with the same guide in all
+//! four seats: the rule-based player or a network. After many such deals, it makes the move that
+//! brought the most points on average.
+
+use std::sync::Arc;
 
 use trix_engine::cards::{bit, each, suit_cards};
 use trix_engine::moves::Move;
-use trix_engine::{Phase, State, View};
+use trix_engine::{Phase, View};
 
 use crate::belief::Belief;
+use crate::inputs::History;
+use crate::network::{Memory, Network};
 use crate::simple;
+use crate::table::finish;
 
-/// The rule-based player's move stands unless another one is better by this many standard errors.
-/// After few deals, its rules are the better guide.
+/// The guide's move stands unless another one is better by this many standard errors. After few
+/// deals, the guide knows better.
 const DOUBT: f64 = 0.5;
 
-/// The move this player makes after playing out this many deals. Without any, it is the move of
-/// the rule-based player.
+/// Who plays the deals to their end: a network, or the rule-based player without one.
+pub type Guide = Option<Arc<Network>>;
+
+/// The move this player makes after playing out this many deals. Without any, it is the guide's.
 ///
-/// Questions about doubling and new cards get the rule-based player's answer at once. That is
-/// just as good, and a pause would tell the others who is being asked.
-pub fn choose(view: &View, legal: u64, deals: u32) -> Move {
+/// Questions about doubling and new cards get the guide's answer at once. That is just as good,
+/// and a pause would tell the others who is being asked.
+pub fn choose(view: &View, legal: u64, deals: u32, guide: &Guide) -> Move {
     if deals == 0 || matches!(view.phase, Phase::Double | Phase::Redeal) {
-        return simple::choose(view, legal);
+        return ask(guide, view, legal);
     }
-    let mut search = Search::new(view, legal);
+    let mut search = Search::new(view, legal, guide.clone());
     if search.candidates.len() > 1 {
         search.think(deals);
     }
     search.best()
 }
 
+fn ask(guide: &Guide, view: &View, legal: u64) -> Move {
+    match guide {
+        Some(network) => network.choose(view, legal),
+        None => simple::choose(view, legal),
+    }
+}
+
 /// What a player finds out about its moves in one turn. The same turn always gives the same result.
 pub struct Search {
     view: View,
+    legal: u64,
+    guide: Guide,
+    history: History,
+    memory: Memory,
     belief: Belief,
-    /// The first one holds the rule-based player's move.
+    /// The first one holds the guide's move.
     candidates: Vec<Candidate>,
     /// How many deals have been played out.
     deals: u32,
@@ -52,13 +70,17 @@ struct Candidate {
 }
 
 impl Search {
-    pub fn new(view: &View, legal: u64) -> Search {
-        let favourite = bit(simple::choose(view, legal));
+    pub fn new(view: &View, legal: u64, guide: Guide) -> Search {
+        let favourite = bit(ask(&guide, view, legal));
         let mut groups = alike(view, legal);
         groups.sort_by_key(|moves| moves & favourite == 0);
         let candidate = |moves| Candidate { moves, points: 0.0, squares: 0.0 };
         Search {
             view: view.clone(),
+            legal,
+            guide,
+            history: History::new(view),
+            memory: Memory::default(),
             belief: Belief::new(view),
             candidates: groups.into_iter().map(candidate).collect(),
             deals: 0,
@@ -67,11 +89,22 @@ impl Search {
 
     /// Plays out this many more deals.
     pub fn think(&mut self, deals: u32) {
+        let network = self.guide.as_deref();
+        let compare = matches!(self.view.phase, Phase::Choose | Phase::Redeal);
         for _ in 0..deals {
             let start = self.view.state(self.belief.deal());
             let mut first = None;
             for candidate in &mut self.candidates {
-                let points = play_out(&self.view, start, lowest(candidate.moves));
+                let mv = lowest(candidate.moves);
+                let end = finish(&[network; 4], start, self.history, &mut self.memory, mv);
+                let mut points = f64::from(end[self.view.seat]);
+                if compare {
+                    // Everyone has 0 points in a deal that is thrown in, so it counts as average.
+                    points -= f64::from(end.iter().sum::<i32>()) / 4.0;
+                }
+                if let (Phase::Choose, Some(network)) = (self.view.phase, network) {
+                    points += f64::from(network.later(self.legal, mv));
+                }
                 let lead = points - *first.get_or_insert(points);
                 candidate.points += points;
                 candidate.squares += lead * lead;
@@ -106,26 +139,9 @@ impl Search {
     }
 }
 
-/// What this player has at the end of the deal if everyone goes on like the rule-based player.
-fn play_out(view: &View, mut state: State, mv: Move) -> f64 {
-    state.play(mv).expect("this move is legal");
-    while !matches!(state.phase, Phase::Deal | Phase::Over) {
-        let legal = state.legal();
-        let mv = match legal.count_ones() {
-            1 => lowest(legal),
-            _ => simple::choose(&View::new(&state, state.to_move, &[]), legal),
-        };
-        state.play(mv).expect("the rule-based player follows the rules");
-    }
-    let own = f64::from(state.points[view.seat]);
-    let average = f64::from(state.points.iter().sum::<i32>()) / 4.0;
-    // Everyone has 0 points in a deal that is thrown in, so it counts as average.
-    if matches!(view.phase, Phase::Choose | Phase::Redeal) { own - average } else { own }
-}
-
 /// Sorts the legal moves into groups that amount to the same. In a trick, those are the cards of a
 /// suit that no other card comes between. K♥ and queens stay alone where they cost points.
-fn alike(view: &View, legal: u64) -> Vec<u64> {
+pub(crate) fn alike(view: &View, legal: u64) -> Vec<u64> {
     let Some(contract) = view.contract.filter(|_| view.phase == Phase::Tricks) else {
         return each(legal).map(bit).collect();
     };
@@ -155,7 +171,7 @@ fn lowest(set: u64) -> u8 {
 #[cfg(test)]
 mod tests {
     use trix_engine::cards::Card;
-    use trix_engine::{Match, Random, Rules};
+    use trix_engine::{Match, Random, Rules, State};
 
     use super::*;
 

@@ -149,21 +149,26 @@ class Match:
         """Plays a move, by number or by name, for the seat to move."""
         self._match.play(Move[move] if isinstance(move, str) else move)
 
-    def bot_move(self, deals: int = 0) -> Move:
+    def bot_move(self, deals: int = 0, network: _engine.Network | None = None) -> Move:
         """The move that a computer player would make for the seat to move.
 
-        Without `deals`, this is the rule-based player. Otherwise it is the search bot, which plays
-        out this many deals before it decides. Both use only what that seat may know.
+        This is the rule-based player, or the network if there is one. With `deals`, the player
+        thinks ahead and plays out this many deals before it decides. All of them use only what
+        that seat may know.
         """
-        return Move(self._match.bot_move(deals))
+        return Move(self._match.bot_move(deals, network))
 
-    def expected_points(self, deals: int = 200) -> dict[Move, float]:
-        """The points that the search bot expects from each legal move of the seat to move.
+    def expected_points(
+        self, deals: int = 200, network: _engine.Network | None = None
+    ) -> dict[Move, float]:
+        """The points that a player who thinks ahead expects from each legal move.
 
         For a card or a double, these are that seat's points in the whole deal. For a contract or
-        new cards, they say how much better than the average player it does.
+        new cards, they say how much better than the average player it does. With a network, that
+        includes the contracts that the owner has to play later.
         """
-        return {Move(move): points for move, points in self._match.expected_points(deals)}
+        points = self._match.expected_points(deals, network)
+        return {Move(move): value for move, value in points}
 
     def view(self, seat: int) -> View:
         """What this seat may know now."""
