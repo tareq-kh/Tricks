@@ -1,0 +1,17 @@
+[package]
+name = "trix-bindings"
+version = "0.1.0"
+edition = "2024"
+description = "Python access to the Trix engine"
+publish = false
+
+[lib]
+name = "_engine"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+numpy = "0.30"
+pyo3 = "0.30"
+trix-engine = { path = "../engine" }

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "trix"
+version = "0.1.0"
+description = "The card game Trix, for people and programs"
+requires-python = ">=3.12"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+jax = ["jax>=0.12"]
+test = ["jax>=0.12", "pytest"]
+
+[tool.maturin]
+manifest-path = "bindings/Cargo.toml"
+module-name = "trix._engine"
+python-source = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
