@@ -41,13 +41,14 @@ RUSTFLAGS="-C target-cpu=native" "$CARGO_HOME/bin/cargo" build --release --quiet
 # After a crash, it goes on from what was saved. Other programs on this computer come first.
 keep_going='
     for _ in $(seq 20); do
-        nice "$@" && exit
-        [ -f "$0" ] || exit 1 # it did not even get going
+        nice "$@"
+        result=$?
+        [ $result -gt 2 ] || exit $result # finished, or it could not start
         echo "It has crashed. It goes on in a minute from what was saved."
         sleep 60
     done'
-nohup setsid bash -c "$keep_going" "$folder/state" \
-    target/release/train "$folder" --hours "$hours" "$@" >>"$log" 2>&1 </dev/null &
+nohup setsid bash -c "$keep_going" train target/release/train "$folder" --hours "$hours" "$@" \
+    >>"$log" 2>&1 </dev/null &
 echo $! >"$folder/pid"
 sleep 5
 if ! running; then

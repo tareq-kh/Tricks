@@ -19,7 +19,7 @@ fn main() {
         threads: std::thread::available_parallelism().map_or(1, usize::from),
         lessons: 0.03,
         room: 2_000_000,
-        batch: 4096,
+        batch: 1024,
         exams: true,
     };
     while let Some(option) = words.next() {
@@ -54,7 +54,7 @@ fn stop(reason: &str) -> ! {
     eprintln!("--threads       processor threads to use (all)");
     eprintln!("--lessons 0.03  share of the time in which the rule-based player plays");
     eprintln!("--room 2000000  exercises that each network remembers, 400 bytes each");
-    eprintln!("--batch 4096    exercises in each step");
+    eprintln!("--batch 1024    exercises in each step");
     eprintln!("--no-exams      do not measure how well the networks play");
     std::process::exit(2);
 }

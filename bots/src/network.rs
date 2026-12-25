@@ -17,10 +17,11 @@ pub const SIZES: [usize; 4] = [WORDS * 64, FIRST, SECOND, 64];
 pub const PARTS: usize = 6;
 
 pub const FIRST: usize = 512;
-pub const SECOND: usize = 128;
+pub const SECOND: usize = 64;
 
-/// The first layer counts in steps of 1/256. So it stays exact, and takes half the memory.
-const STEPS: f32 = 256.0;
+/// The first layer counts in steps of 1/1024. So it stays exact, and takes half the memory. Its
+/// numbers have room up to 32, and trained networks stay far below that.
+const STEPS: f32 = 1024.0;
 
 /// The start of every file, with the version of the inputs.
 const MAGIC: &[u8; 8] = b"trixnet1";
@@ -204,26 +205,30 @@ impl Part {
         first: &[i16; FIRST],
         legal: u64,
     ) -> impl Iterator<Item = (Move, f32)> + use<'_> {
-        // The rows that count come first in this list.
+        // Only the rows of the numbers above zero count. They come first in this list.
         let mut rows = [0; FIRST];
         let mut count = 0;
-        for (row, &number) in first.iter().enumerate() {
-            rows[count] = row as u16;
-            count += usize::from(number > 0);
+        for (start, numbers) in (0..).step_by(64).zip(first.as_chunks::<64>().0) {
+            for bit in each(above_zero(numbers)) {
+                rows[count] = start + u16::from(bit);
+                count += 1;
+            }
         }
+        let numbers = first.map(|number| f32::from(number) / STEPS);
         let mut second = self.second_bias;
         // Four rows at a time are faster.
-        for four in rows[..count].chunks(4) {
-            let row = |i: usize| match four.get(i) {
-                Some(&row) => {
-                    (&self.second[usize::from(row)], f32::from(first[usize::from(row)]) / STEPS)
-                }
-                None => (&[0.0; SECOND], 0.0),
-            };
-            let [(a, p), (b, q), (c, r), (d, s)] = [row(0), row(1), row(2), row(3)];
+        let (fours, rest) = rows[..count].as_chunks::<4>();
+        for four in fours {
+            let [a, b, c, d] = four.map(|row| &self.second[usize::from(row)]);
+            let [p, q, r, s] = four.map(|row| numbers[usize::from(row)]);
             for i in 0..SECOND {
                 let half = add_product(add_product(second[i], p, a[i]), q, b[i]);
                 second[i] = add_product(add_product(half, r, c[i]), s, d[i]);
+            }
+        }
+        for row in rest.iter().map(|&row| usize::from(row)) {
+            for (sum, &weight) in second.iter_mut().zip(&self.second[row]) {
+                *sum = add_product(*sum, numbers[row], weight);
             }
         }
         second.iter_mut().for_each(|number| *number = number.max(0.0));
@@ -236,6 +241,16 @@ impl Part {
             (mv, sums.iter().sum::<f32>() + self.last_bias[usize::from(mv)])
         })
     }
+}
+
+/// The places of the numbers above zero, one bit each.
+fn above_zero(numbers: &[i16; 64]) -> u64 {
+    let bytes = numbers.map(|number| u8::from(number > 0));
+    bytes.as_chunks::<8>().0.iter().rev().fold(0, |bits, eight| {
+        // This brings the lowest bits of eight bytes together in the highest byte.
+        let eight = u64::from_le_bytes(*eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        bits << 8 | eight
+    })
 }
 
 /// `sum + a * b`, in one step where the processor can.
@@ -269,7 +284,16 @@ fn to_half(value: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{half, to_half};
+    use super::{above_zero, half, to_half};
+
+    #[test]
+    fn it_finds_the_numbers_above_zero() {
+        for places in [0, 1, 1 << 63, 0x8000_0001_0080_4002, u64::MAX] {
+            let numbers =
+                std::array::from_fn(|i| if places >> i & 1 == 1 { 5 } else { -(i as i16) });
+            assert_eq!(above_zero(&numbers), places);
+        }
+    }
 
     #[test]
     fn it_reads_16_bit_floats() {

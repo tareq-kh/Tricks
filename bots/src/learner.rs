@@ -23,8 +23,11 @@ pub struct Learner {
     /// alike.
     scale: f32,
     swaps: Vec<Swap>,
+    random: Random,
     /// The weights of all layers, in the same order as in the file of a network.
     pub(crate) layers: Vec<f32>,
+    /// How the error changes with each weight.
+    slopes: Vec<f32>,
     /// For the method called Adam: the average slope of each weight, and that of its square.
     pub(crate) mean: Vec<f32>,
     pub(crate) square: Vec<f32>,
@@ -63,21 +66,26 @@ struct LayersMut<'a> {
 
 impl Learner {
     /// These suits are special, so they never change places with others.
-    pub fn new(scale: f32, special_suits: &[u8], room: usize, random: &mut Random) -> Learner {
+    pub fn new(scale: f32, special_suits: &[u8], room: usize, seed: u64) -> Learner {
+        let mut random = Random::new([seed, 0, 0]);
         let mut layers = vec![0.0; weights_per_part()];
         let mut fill = |weights: &mut [f32], spread: f32| {
             weights.iter_mut().for_each(|w| *w = spread * (2.0 * random.unit() as f32 - 1.0));
         };
         let parts = LayersMut::new(&mut layers);
-        fill(parts.first.as_flattened_mut(), 0.25);
+        // With a larger start, the first layer stays almost as random as it is.
+        fill(parts.first.as_flattened_mut(), 0.025);
         fill(parts.second.as_flattened_mut(), (6.0 / FIRST as f32).sqrt());
         fill(parts.last.as_flattened_mut(), 0.5 / (SECOND as f32).sqrt());
         let fine = |swap: &Swap| special_suits.iter().all(|&s| swap.suits[usize::from(s)] == s);
+        let zeros = vec![0.0; layers.len()];
         Learner {
             scale,
             swaps: swaps().into_iter().filter(fine).collect(),
-            mean: vec![0.0; layers.len()],
-            square: vec![0.0; layers.len()],
+            random,
+            slopes: zeros.clone(),
+            mean: zeros.clone(),
+            square: zeros,
             average: layers.clone(),
             layers,
             steps: 0,
@@ -89,16 +97,8 @@ impl Learner {
     }
 
     /// Takes new exercises. Then it makes some steps, and learns in each one from a batch of old
-    /// and new exercises. `slopes` is only memory, one list for each thread.
-    pub fn learn(
-        &mut self,
-        new: Vec<Exercise>,
-        steps: usize,
-        batch: usize,
-        rate: f32,
-        slopes: &mut [Vec<f32>],
-        random: &mut Random,
-    ) {
+    /// and new exercises.
+    pub fn learn(&mut self, new: Vec<Exercise>, steps: usize, batch: usize, rate: f32) {
         for exercise in new {
             match self.exercises.get_mut(self.seen % self.room) {
                 Some(old) => *old = exercise,
@@ -106,74 +106,40 @@ impl Learner {
             }
             self.seen += 1;
         }
-        let share = batch.div_ceil(slopes.len());
-        self.wrong = 0.0;
+        let mut wrong = 0.0;
         for _ in 0..steps {
-            let seed = random.below(u64::MAX);
-            let learner = &*self;
-            let wrong: f32 = std::thread::scope(|scope| {
-                let work = |(thread, slopes): (usize, &'_ mut Vec<f32>)| {
-                    let mut random = Random::new([seed, thread as u64, 0]);
-                    let turns: Vec<_> = (0..share).map(|_| learner.pick(&mut random)).collect();
-                    slopes.clear();
-                    slopes.resize(learner.layers.len(), 0.0);
-                    learn_from(&learner.layers, &turns, learner.scale, slopes)
-                };
-                let threads: Vec<_> = slopes
-                    .iter_mut()
-                    .enumerate()
-                    .map(|one| scope.spawn(move || work(one)))
-                    .collect();
-                threads.into_iter().map(|thread| thread.join().unwrap()).sum()
-            });
-            let part = 1.0 / (share * slopes.len()) as f32;
-            self.wrong += wrong * part / steps as f32;
-            self.step(slopes, part, rate);
+            // Swapped suits make a new exercise of an old one.
+            let mut any = |count: usize| self.random.below(count as u64) as usize;
+            let turns: Vec<_> = (0..batch)
+                .map(|_| {
+                    (&self.exercises[any(self.exercises.len())], &self.swaps[any(self.swaps.len())])
+                })
+                .collect();
+            self.slopes.fill(0.0);
+            wrong += learn_from(&self.layers, &turns, self.scale, &mut self.slopes);
+            self.step(1.0 / batch as f32, rate);
+        }
+        if steps > 0 {
+            self.wrong = wrong / (steps * batch) as f32;
         }
     }
 
-    /// One of the exercises and a way to swap its suits, which makes a new one of it.
-    fn pick(&self, random: &mut Random) -> (&Exercise, &Swap) {
-        let exercise = random.below(self.exercises.len() as u64) as usize;
-        let swap = random.below(self.swaps.len() as u64) as usize;
-        (&self.exercises[exercise], &self.swaps[swap])
-    }
-
     /// Changes all weights a little, against the slope. This is the method called Adam.
-    fn step(&mut self, slopes: &[Vec<f32>], part: f32, rate: f32) {
-        const PIECE: usize = 256;
+    fn step(&mut self, part: f32, rate: f32) {
         self.steps += 1;
         let steps = self.steps as i32;
         let rate = rate / (1.0 - 0.9f32.powi(steps));
         let known = 1.0 - 0.999f32.powi(steps);
         let new = 1.0 / (steps as f32 / 10.0 + 1.0);
-        let size = self.layers.len().div_ceil(slopes.len()).next_multiple_of(PIECE);
-        std::thread::scope(|scope| {
-            let lists = self.layers.chunks_mut(size).zip(self.mean.chunks_mut(size));
-            let lists = lists.zip(self.square.chunks_mut(size)).zip(self.average.chunks_mut(size));
-            for (i, (((layers, mean), square), average)) in lists.enumerate() {
-                scope.spawn(move || {
-                    let pieces = layers.chunks_mut(PIECE).zip(mean.chunks_mut(PIECE));
-                    let pieces = pieces.zip(square.chunks_mut(PIECE));
-                    let pieces = pieces.zip(average.chunks_mut(PIECE)).enumerate();
-                    for (j, (((layers, mean), square), average)) in pieces {
-                        let mut slope = [0.0; PIECE];
-                        for slopes in slopes {
-                            let from = &slopes[i * size + j * PIECE..];
-                            slope.iter_mut().zip(from).for_each(|(sum, slope)| *sum += slope);
-                        }
-                        let numbers = layers.iter_mut().zip(mean).zip(square).zip(average);
-                        for ((((weight, mean), square), average), slope) in numbers.zip(&slope) {
-                            let slope = slope * part;
-                            *mean += 0.1 * (slope - *mean);
-                            *square += 0.001 * (slope * slope - *square);
-                            *weight -= rate * *mean / ((*square / known).sqrt() + 1e-8);
-                            *average += new * (*weight - *average);
-                        }
-                    }
-                });
-            }
-        });
+        let numbers = self.layers.iter_mut().zip(&mut self.mean).zip(&mut self.square);
+        let numbers = numbers.zip(&mut self.average).zip(&self.slopes);
+        for ((((weight, mean), square), average), slope) in numbers {
+            let slope = slope * part;
+            *mean += 0.1 * (slope - *mean);
+            *square += 0.001 * (slope * slope - *square);
+            *weight -= rate * *mean / ((*square / known).sqrt() + 1e-8);
+            *average += new * (*weight - *average);
+        }
     }
 
     /// The averaged weights, for points instead of scaled ones.
@@ -329,11 +295,9 @@ mod tests {
     /// Moves single weights a little, to see whether the error changes as the slope says.
     #[test]
     fn the_slope_is_right() {
-        let mut random = Random::new([4, 5, 6]);
         let exercises = exercises(1);
-        let mut learner = Learner::new(20.0, &[], 1000, &mut random);
-        learner.exercises = exercises[..70].to_vec();
-        let turns: Vec<_> = (0..70).map(|_| learner.pick(&mut random)).collect();
+        let learner = Learner::new(20.0, &[], 1000, 4);
+        let turns: Vec<_> = exercises.iter().zip(learner.swaps.iter().cycle()).take(70).collect();
         let error = |layers: &[f32]| learn_from(layers, &turns, 20.0, &mut vec![0.0; layers.len()]);
         let mut slopes = vec![0.0; learner.layers.len()];
         learn_from(&learner.layers, &turns, 20.0, &mut slopes);
@@ -362,15 +326,13 @@ mod tests {
     /// What the learner believes has to be what the network plays by.
     #[test]
     fn it_learns_and_the_network_expects_the_same() {
-        let mut random = Random::new([7, 8, 9]);
         for (part, scale) in [(0, 30.0), (3, 25.0), (4, 30.0)] {
             let exercises = exercises(part);
-            let mut learner = Learner::new(scale, &[], 1000, &mut random);
-            let mut slopes = vec![Vec::new(); 3];
-            learner.learn(exercises.clone(), 1, 256, 1e-3, &mut slopes, &mut random);
+            let mut learner = Learner::new(scale, &[], 1000, 7);
+            learner.learn(exercises.clone(), 1, 256, 1e-3);
             let before = learner.wrong;
-            learner.learn(vec![], 150, 256, 1e-3, &mut slopes, &mut random);
-            learner.learn(vec![], 1, 1024, 1e-3, &mut slopes, &mut random);
+            learner.learn(vec![], 150, 256, 1e-3);
+            learner.learn(vec![], 1, 1024, 1e-3);
             assert!(learner.wrong < 0.7 * before, "{before} to {}", learner.wrong);
 
             let weights: Vec<f32> = (0..6).flat_map(|_| learner.weights()).collect();
@@ -380,14 +342,12 @@ mod tests {
             for exercise in &exercises[..50] {
                 // Points that are exactly right leave no error.
                 let mut exercise = exercise.clone();
-                let mut largest = 0f32;
                 for (mv, points) in network.guess(part, &exercise.inputs, exercise.legal) {
                     exercise.points[usize::from(mv)] = points.round() as i16;
-                    largest = largest.max(points.abs());
                 }
                 let mut slopes = vec![0.0; learner.average.len()];
                 let wrong = learn_from(&learner.average, &[(&exercise, same)], scale, &mut slopes);
-                assert!(wrong.sqrt() * scale < 0.6, "{wrong}, points up to {largest}");
+                assert!(wrong.sqrt() * scale < 0.6, "{wrong}");
             }
         }
     }

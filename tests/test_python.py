@@ -120,7 +120,7 @@ def test_the_search_bot_beats_the_rule_based_player():
 
 def test_a_network_plays_and_thinks_ahead(tmp_path):
     random = np.random.default_rng(0)
-    layers = [2112, 512, 128, 64]
+    layers = [2112, 512, 64, 64]
     weights = 6 * sum((a + 1) * b for a, b in zip(layers, layers[1:]))
     file = tmp_path / "network.trix"
     parts = [np.array(layers, "<u4"), np.zeros(32, "<f4"), random.normal(0, 0.1, weights)]

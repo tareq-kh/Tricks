@@ -23,7 +23,7 @@ use crate::search::alike;
 use crate::table::{Players, choose, finish};
 
 /// How many exercises may wait until someone takes them. Then the players take a break.
-const ROOM: usize = 1 << 18;
+const ROOM: usize = 1 << 20;
 
 /// One turn, with what each move brought.
 #[derive(Clone)]
@@ -103,22 +103,17 @@ impl Practice {
         *self.shared.team.lock().unwrap() = Arc::new(team);
     }
 
-    /// Takes this many exercises for one network as soon as there are enough, and says for which
-    /// network. Gives up after this time.
-    pub fn take(&self, count: usize, patience: Duration) -> Option<(usize, Vec<Exercise>)> {
+    /// Takes all exercises as soon as there are this many, or else after this time. There is one
+    /// list for each network.
+    pub fn take(&self, count: usize, patience: Duration) -> [Vec<Exercise>; PARTS] {
         assert!(self.threads.iter().all(|thread| !thread.is_finished()), "a player has crashed");
         let waiting = self.shared.waiting.lock().unwrap();
-        let too_few =
-            |waiting: &mut [Vec<Exercise>; PARTS]| waiting.iter().all(|w| w.len() < count);
+        let too_few = |waiting: &mut [Vec<Exercise>; PARTS]| number(waiting) < count;
         let (mut waiting, _) =
             self.shared.changed.wait_timeout_while(waiting, patience, too_few).unwrap();
-        let most = (0..PARTS).max_by_key(|&part| waiting[part].len()).expect("there are parts");
-        if waiting[most].len() < count {
-            return None;
-        }
-        let taken = waiting[most].drain(..count).collect();
+        let taken = std::mem::take(&mut *waiting);
         self.shared.changed.notify_all();
-        Some((most, taken))
+        taken
     }
 
     /// How many matches have been started.
@@ -145,7 +140,7 @@ impl Shared {
     /// Waits until there is room, and adds these exercises.
     fn put(&self, exercises: Vec<(usize, Exercise)>) {
         let full = |waiting: &mut [Vec<Exercise>; PARTS]| {
-            waiting.iter().map(Vec::len).sum::<usize>() > ROOM && !self.stop.load(Ordering::Relaxed)
+            number(waiting) > ROOM && !self.stop.load(Ordering::Relaxed)
         };
         let waiting = self.waiting.lock().unwrap();
         let mut waiting = self.changed.wait_while(waiting, full).unwrap();
@@ -154,6 +149,10 @@ impl Shared {
         }
         self.changed.notify_all();
     }
+}
+
+fn number(waiting: &[Vec<Exercise>; PARTS]) -> usize {
+    waiting.iter().map(Vec::len).sum()
 }
 
 /// Plays one match and returns its exercises, each with the number of its network.

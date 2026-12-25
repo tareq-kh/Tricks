@@ -44,18 +44,19 @@ pub struct Settings {
 }
 
 /// How far one step of the learning goes: at the start, when the networks take over and at the end.
-const RATES: [f64; 3] = [1e-3, 2e-4, 5e-6];
+const RATES: [f64; 3] = [3e-3, 1e-3, 3e-5];
 /// How often the opponents change.
 const BLOCKS: f64 = 64.0;
 /// Which of them stay as older opponents.
 const KEEP_EVERY: usize = 4;
 const HABITS: Habits = Habits { exercises: 0.5, random_moves: 0.03, older: 0.3 };
-/// How many exercises a network gets at once.
-const CHUNK: usize = 8192;
-/// How often each exercise is used, after the lessons.
-const USES: usize = 2;
-/// More threads than this do not make the learning faster.
-const LEARNING_THREADS: usize = 16;
+/// How many new exercises there have to be before the networks learn again.
+const ENOUGH: usize = 1 << 15;
+/// How often each exercise is used. When there are more than the networks can keep up with, they
+/// are used less often.
+const USES: usize = 3;
+/// How many exercises a network goes through before it looks at new ones, at most.
+const MOST: usize = 1 << 16;
 
 /// A usual difference between two moves in points, and the suits that are special: in each
 /// contract, and before it is chosen.
@@ -132,7 +133,7 @@ impl Training {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut random = Random::new([now.map_or(0, |time| time.as_nanos() as u64), 0, 0]);
         let new = |(scale, special_suits): (f32, &[u8])| {
-            Learner::new(scale, special_suits, settings.room, &mut random)
+            Learner::new(scale, special_suits, settings.room, random.below(u64::MAX))
         };
         let learners = PLANS.map(new).into();
         let clock = Clock { start: Instant::now(), before: 0.0 };
@@ -149,7 +150,6 @@ impl Training {
         self.clock.say(&format!("{threads} processor threads play and learn."));
         let seed = self.random.below(u64::MAX);
         let practice = Practice::start(threads, seed, HABITS, Team::default());
-        let mut slopes = vec![Vec::new(); threads.min(LEARNING_THREADS)];
         let mut opponents = vec![];
         let mut exam: Option<JoinHandle<()>> = None;
         let mut block = None;
@@ -161,13 +161,14 @@ impl Training {
             if spent >= total {
                 break;
             }
-            if let Some((part, exercises)) = practice.take(CHUNK, Duration::from_secs(1)) {
-                // The rule-based player is so quick that there are always new exercises.
-                let uses = if progress < lessons { 1 } else { USES };
-                let (steps, rate) = (uses * CHUNK / batch, rate(progress, lessons));
-                let learner = &mut self.learners[part];
-                learner.learn(exercises, steps, batch, rate, &mut slopes, &mut self.random);
-            }
+            let new = practice.take(ENOUGH, Duration::from_secs(1));
+            let rate = rate(progress, lessons);
+            std::thread::scope(|scope| {
+                for (learner, exercises) in self.learners.iter_mut().zip(new) {
+                    let steps = (USES * exercises.len()).min(MOST) / batch;
+                    scope.spawn(move || learner.learn(exercises, steps, batch, rate));
+                }
+            });
             if progress > lessons && spent - changed > 10.0 {
                 changed = spent;
                 let (network, file) = self.network();
@@ -244,7 +245,9 @@ impl Training {
     fn load(&mut self) -> io::Result<()> {
         let state = fs::read(self.settings.folder.join("state"))?;
         if state.len() != 8 + PARTS * (4 + 16 * weights_per_part()) {
-            return Err(io::Error::other("the state in this folder is from another version"));
+            return Err(io::Error::other(
+                "this folder has results from another version, so choose another one",
+            ));
         }
         let (spent, mut rest) = state.split_at(8);
         self.clock.before = f64::from_le_bytes(spent.try_into().expect("eight bytes"));
