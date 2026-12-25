@@ -22,7 +22,9 @@ while not match.over:
 print(match.scores)
 ```
 
-The same seed always deals the same cards. `match.view(seat)` is everything one player may know, `match.play("7H")` plays a card by its name, and `match.save()` turns the match into text that `trix.Match.load` can replay.
+The same seed always deals the same cards. `match.play("7H")` plays a card by its name, and `match.save()` turns the match into text that `trix.Match.load` can replay.
+
+`match.to_move` says whose turn it is, and `match.view(seat)` is everything one player may know. Never read the turn from a view: it hides when another player is deciding in secret.
 
 ## Play thousands of matches at once
 
@@ -41,7 +43,7 @@ print(tables.scores.mean(axis=0))
 
 ## Play on a GPU
 
-`trix.jax_engine` is the same game written a second time, in [JAX](https://docs.jax.dev), so that training can keep the whole game on the GPU. Install it with `pip install ".[jax]"`.
+`trix.jax_engine` is the same game written a second time, in [JAX](https://docs.jax.dev), so that training can keep the whole game on the GPU. Install it with `pip install ".[jax]"`, which runs on the processor. For an Nvidia card, also run `pip install "jax[cuda13]"`.
 
 ```python
 import jax
@@ -76,3 +78,5 @@ cargo test
 pip install ".[test]" && pytest
 python tests/cross_check.py 1000000  # both engines on a million deals, a few minutes
 ```
+
+The last two test the installed package, so install it again after every change.

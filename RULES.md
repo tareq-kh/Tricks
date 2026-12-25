@@ -1,9 +1,10 @@
 # The rules this engine plays
 
-You chose each player alone, doubling allowed, and contracts in any order.
+Each player plays alone, doubling is allowed, and contracts can be picked in any order.
 Everything else follows [Pagat's Trix page](https://www.pagat.com/compendium/trex.html).
-If something here is not how you play, it is a switch or a small fix, but it has to be right before any training.
 Playing in partnerships and Trix Complex are not built yet.
+
+If something here is not how you play, it is a switch or a small fix, but it has to be right before any training.
 
 ## The match
 
@@ -58,7 +59,7 @@ When Trix is chosen, a player holding all four 2s, or three 2s and the 3 of the 
 
 ## What the source leaves open
 
-Pagat does not settle these points, so I had to choose.
+Pagat does not settle these points. This is how the engine plays them.
 
 1. **Who decides about doubling first?** The owner, then counter-clockwise, once around. A double is seen by everyone as soon as it is made, so later players know about it.
 2. **What do others learn when you decline?** Nothing. Declining to double, or to demand new cards, is never shown.
