@@ -129,7 +129,7 @@ def learn(state, exercises, count, swaps, scale, rate, key, *, steps, batch):
             mean,
             square,
         )
-        keep = 1 - 1 / (time / 20 + 1)  # an average of the last 5% of all steps
+        keep = 1 - 1 / (time / 10 + 1)  # an average of the last 10% of all steps, about
         average = jax.tree.map(lambda a, w: keep * a + (1 - keep) * w, state["average"], layers)
         return dict(time=time, layers=layers, mean=mean, square=square, average=average), wrong
 

@@ -2,7 +2,7 @@
 
 The card game Trix (تركس) as a program: first the game itself, then a table to play it with the mouse, and finally an AI that beats people at it.
 
-The game and the table are finished, and there are two computer players. The rule-based player follows simple rules. The search bot thinks ahead and is much stronger. Next comes an AI that learns by playing against itself.
+The game and the table are finished, and there are two computer players. The rule-based player follows simple rules. The search bot thinks ahead and is much stronger. The newest part trains neural networks that learn from their own games, for one night on your own computer.
 
 ## Play with the mouse
 
@@ -97,6 +97,35 @@ This is how the search bot does against three rule-based players, over 100 match
 
 The other way round, a rule-based player against three search bots with 200 deals per move wins 11% ± 4 of its matches and loses 177 ± 25 points a match.
 
+## Train the networks overnight
+
+On a Linux computer with an Nvidia card:
+
+```sh
+./train.sh  # 10 hours, in the background
+```
+
+It fetches everything it needs into the folder `.tools`, about 6 GB, and needs no root rights. After a few minutes it says how the learning goes. It goes on when you log out. After a stop, the same command goes on from there. `./train.sh 8 second` takes 8 hours and writes to `runs/second`.
+
+One card is enough. The networks are small, and the processor decides how much they learn, because it plays all the practice deals.
+
+`runs/night/log.txt` shows how it goes. Only the lines with EXAM say how well the networks play: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` is the trained network. This lets it play against any other player:
+
+```sh
+cargo run --release --bin arena -- runs/night/network.trix search:200 100
+cargo run --release --bin arena -- runs/night/network.trix:100 search:200 100  # thinks ahead
+```
+
+In Python, `trix.Network.load("runs/night/network.trix")` reads it. Give that to `match.bot_move` or `match.expected_points` as `network`. With `deals=100`, it thinks ahead too.
+
+This is how the networks learn:
+
+1. All processor cores play matches. At some turns, every legal move is tried on the real cards, and the deal is played to its end after each one. The points it brings are what the network should have expected. All players still see only what their seats may know.
+2. At first, the rule-based player does all the playing, because it is quick.
+3. Then the networks play themselves, and learn from their own, better and better play. The one who learns meets opponents who stay the same for a while, and some of them are older. Otherwise all four could go round in circles.
+
+There are six networks: one for each contract, and one that chooses the contract. That one also counts what the contracts that are left are worth. Otherwise it would always take Trix first, the only contract with points to win.
+
 ## The rules
 
 [RULES.md](RULES.md) has the exact rules, and a switch for each house rule. Please read it once: anything that is not how you play has to be fixed before an AI learns it.
@@ -106,9 +135,10 @@ The other way round, a rule-based player against three search bots with 200 deal
 | Folder | What is in it |
 | --- | --- |
 | `engine` | The rules, in Rust |
-| `bots` | The two computer players and the arena, in Rust |
+| `bots` | The computer players, their practice deals and the arena, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
+| `python/trix/train.py`, `train.sh` | The training of the networks |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
 | `tests` | Tests for the package and the table, and the comparison of both engines |
 

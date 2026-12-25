@@ -8,7 +8,7 @@
 # More options can follow. This shows them: .tools/venv/bin/python -m trix.train --help
 #
 # The first start takes a few minutes, because it fetches everything it needs into .tools: Python,
-# Rust and JAX, about 5 GB. Run the same command again to go on after a stop.
+# Rust and JAX, about 6 GB. Run the same command again to go on after a stop.
 set -euo pipefail
 cd "$(dirname "$0")"
 hours=${1:-10}
@@ -42,7 +42,7 @@ if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
     echo "Fetching Rust ..."
     fetch "https://static.rust-lang.org/rustup/dist/$machine-unknown-linux-gnu/rustup-init" >"$tools/rustup-init"
     chmod +x "$tools/rustup-init"
-    "$tools/rustup-init" -y --quiet --profile minimal --no-modify-path
+    "$tools/rustup-init" -y --quiet --profile minimal --no-modify-path >/dev/null
 fi
 
 # JAX for the graphics card. The newer kind needs a driver from version 580 on.
@@ -64,8 +64,14 @@ if [ "$jax" != jax ]; then
     card=$(nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits | sort -t , -k 2 -n | head -n 1 | cut -d , -f 1)
     export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$card}
     export JAX_PLATFORMS=cuda # rather stop than learn on the processor
+    unset LD_LIBRARY_PATH # other CUDA versions would get in the way
+    if ! error=$("$python" -c "import jax; jax.numpy.ones(9).sum()" 2>&1); then
+        echo "$error"
+        echo
+        echo "JAX cannot use graphics card $CUDA_VISIBLE_DEVICES. The lines above should say why."
+        exit 1
+    fi
 fi
-unset LD_LIBRARY_PATH # other CUDA versions would get in the way
 
 # After a crash, it goes on from what was saved. That could happen when someone else takes all the
 # memory of the card.

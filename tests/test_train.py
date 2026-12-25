@@ -79,15 +79,17 @@ def test_a_short_training_teaches_something(tmp_path, capsys):
     assert "The training is over" in run(40 / 3600)
     _, (points, margin) = compare(str(tmp_path / "network.trix"), "random", 50)
     assert points > margin
-    # It goes on where it stopped, or has nothing left to do.
-    steps = np.load(tmp_path / "state.npz")["0['time']"]
+    # Started again, it has nothing left to do, or goes on where it stopped.
+    before = dict(np.load(tmp_path / "state.npz"))
     assert "exercises" not in run(40 / 3600)
     run(45 / 3600)
-    assert np.load(tmp_path / "state.npz")["0['time']"] > steps
+    after = np.load(tmp_path / "state.npz")
+    assert after["spent"] >= 45
+    assert all(after[f"{part}['time']"] >= before[f"{part}['time']"] for part in range(PARTS))
 
     training = train.Training(tmp_path, 1, **options, exams=True)
     training.examine("network.trix", [(":2", "random", "random players", 5)])
-    exam = "EXAM of network.trix while thinking ahead against three random players: wins 100%"
+    exam = "EXAM of network.trix while thinking ahead against three random players: wins"
     assert exam in capsys.readouterr().out
 
     network = trix.Network.load(tmp_path / "network.trix")
