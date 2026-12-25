@@ -60,10 +60,24 @@ def cards(sets: np.ndarray) -> np.ndarray:
 def compare(tables: trix.Tables, jax_twin: Twin, state, seat: int, seed: int) -> None:
     """Raises `Mismatch` unless both engines are in the same situation at every table."""
     over = tables.over
+    legal = np.asarray(jax_twin.legal(state))
     doubled = np.zeros((len(tables), 52), bool)
     doubled[:, twin.CAN_DOUBLE] = state.doubled
+    asked = twin.CAN_DOUBLE[legal[:, twin.FIRST_DOUBLE : twin.NEW_CARDS].argmax(axis=1)]
+
+    # The current trick is the end of the order of play.
+    in_tricks = np.asarray(state.phase) == twin.TRICKS
+    place = np.asarray(state.n_played) % 4 * in_tricks
+    spots = (np.asarray(state.n_played) - place)[:, None] + SEATS
+    trick = np.take_along_axis(np.asarray(state.play), spots % 52, axis=1)
+    players = np.take_along_axis(np.asarray(state.play_seat), spots % 52, axis=1)
+    leader = np.where(place > 0, players[:, 0], state.current_player)
+
     for name, rust, jax_ in [
-        ("legal", trix.unpack(tables.legal), jax_twin.legal(state)),
+        ("legal", trix.unpack(tables.legal), legal),
+        ("asked", tables.asked, np.where(state.phase == twin.DOUBLE, asked, -1)),
+        ("trick", tables.trick * in_tricks[:, None], trick_so_far(trick, place, in_tricks)),
+        ("leader", tables.leader * in_tricks, leader * in_tricks),
         ("phase", tables.phase, state.phase),
         ("over", over, state.is_terminal),
         ("to_move", tables.to_move * ~over, state.current_player * ~over),
@@ -83,6 +97,11 @@ def compare(tables: trix.Tables, jax_twin: Twin, state, seat: int, seed: int) ->
         different = (rust != np.asarray(jax_)).reshape(len(tables), -1).any(axis=1)
         if different.any():
             raise Mismatch(f"{name} at the table with seed {seed + different.argmax()}")
+
+
+def trick_so_far(trick: np.ndarray, place: np.ndarray, in_tricks: np.ndarray) -> np.ndarray:
+    """-1 for the cards still to come, and 0 where nobody is playing tricks."""
+    return np.where(SEATS < place[:, None], trick, -1) * in_tricks[:, None]
 
 
 def by_seat(who: jax.Array) -> np.ndarray:

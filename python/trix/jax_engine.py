@@ -396,7 +396,10 @@ class Trix:
     # What a player may know
 
     def view(self, s: State, seat: jax.Array) -> dict[str, jax.Array]:
-        """Everything one player may know, and nothing else, as `trix.View` has it."""
+        """Everything one player may know, and nothing else, as `trix.View` has it.
+
+        Only `current_player` says whose turn it really is.
+        """
         secret = ((s.phase == REDEAL) | (s.phase == DOUBLE)) & (s.current_player != seat)
         start = jnp.where(s.contract == TRIX, LAYOUT, TRICKS)
         asked = (s.phase == DOUBLE) & ~secret
@@ -422,9 +425,13 @@ class Trix:
         }
 
     def could_hold(self, s: State, seat: jax.Array) -> jax.Array:
-        """bool[4, 52]: the cards each player could hold, as far as `seat` can tell. Exact."""
-        hidden = (s.holder >= 0) & (s.holder != seat)
-        possible = hidden & ~s.excluded & (SEATS[:, None] != seat)
+        """bool[4, 52]: the cards each player could hold, as far as `seat` can tell. Exact.
+
+        While cards are dealt one by one, nobody knows anything about the others' cards.
+        """
+        dealing = s.phase == DEAL
+        hidden = (dealing | (s.holder >= 0)) & (s.holder != seat)
+        possible = hidden & (dealing | ~s.excluded) & (SEATS[:, None] != seat)
 
         # When some cards can only be in the hands of a group, and there are just enough of them
         # to fill those hands, then the players in the group hold nothing else.

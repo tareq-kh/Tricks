@@ -51,6 +51,7 @@ class View:
 
     Lists of four have one entry per seat. While another player decides about doubling or new
     cards, the view says that the owner is about to play, because who is being asked is a secret.
+    Only `Match.to_move` says whose turn it really is.
     """
 
     rules: Rules

@@ -1,6 +1,6 @@
 //! One or more tests for every rule in `RULES.md`, each on a hand-made deal.
 
-use trix_engine::cards::{self, Cards, DECK, bit};
+use trix_engine::cards::{self, CLUBS, Cards, DECK, DIAMONDS, HEARTS, QUEENS, SPADES, bit};
 use trix_engine::moves::{self, PASS};
 use trix_engine::{Contract, Error, Phase, Rules, State};
 
@@ -109,7 +109,7 @@ fn a_match_is_four_kingdoms_of_five_contracts() {
     let expected: Vec<_> = [2, 3, 0, 1].into_iter().flat_map(kingdom).collect();
     assert_eq!(played, expected);
     assert_eq!(state.scores.iter().sum::<i32>(), 0);
-    assert_eq!(state.legal(), 0);
+    assert_eq!((state.legal(), state.deal, state.owner), (0, 20, 1), "nothing comes after it");
 }
 
 #[test]
@@ -151,7 +151,9 @@ fn players_follow_suit_and_the_highest_card_of_that_suit_wins() {
     play(&mut state, "8C");
     assert_eq!(state.legal(), state.hands[2], "seat 2 has none, so anything goes");
     play(&mut state, "AS");
-    assert_eq!(state.excluded[2] & cards::CLUBS, cards::CLUBS, "everyone saw that");
+    assert_eq!(state.excluded[2] & CLUBS, CLUBS, "everyone saw that");
+    let trick: Vec<_> = state.trick().iter().map(|&card| cards::name(card)).collect();
+    assert_eq!(trick, ["5C", "8C", "AS"], "in the order they were played");
     play(&mut state, "TC");
     // The ten of clubs beats the ace of spades, which is not of the suit led.
     assert_eq!((state.leader, state.to_move), (3, 3), "the winner leads");
@@ -188,7 +190,7 @@ fn hearts_are_led_in_king_of_hearts_only_from_a_hand_of_hearts() {
     let given = ["7H 8H 2C", "3C KC", "4C", "5C"];
     let free = Rules { free_heart_leads: true, ..no_doubling() };
     for (rules, contract, barred) in [
-        (no_doubling(), "king", cards::HEARTS),
+        (no_doubling(), "king", HEARTS),
         (free, "king", 0),
         (no_doubling(), "queens", 0),
         (no_doubling(), "diamonds", 0),
@@ -204,19 +206,16 @@ fn hearts_are_led_in_king_of_hearts_only_from_a_hand_of_hearts() {
     play(&mut state, "king, AC, 2C, 3C, 4C");
     assert_eq!(state.legal(), state.hands[0], "only hearts are left, so they may be led");
     play(&mut state, "2H");
-    assert_eq!(state.excluded[0], DECK & !cards::HEARTS, "everyone knows the rest is hearts");
+    assert_eq!(state.excluded[0], DECK & !HEARTS, "everyone knows the rest is hearts");
 }
 
 #[test]
 fn a_forced_discard_must_be_a_penalty_card() {
     let given = [CLUBS_BUT_THE_TWO, "KH QH 2D 5D QS AS", "3D 2C", "4D"];
     let forced = Rules { forced_discard: true, ..no_doubling() };
-    for (contract, must) in [
-        ("king", set("KH")),
-        ("queens", cards::QUEENS),
-        ("diamonds", cards::DIAMONDS),
-        ("ltoosh", DECK),
-    ] {
+    for (contract, must) in
+        [("king", set("KH")), ("queens", QUEENS), ("diamonds", DIAMONDS), ("ltoosh", DECK)]
+    {
         let mut state = start(forced, given);
         play(&mut state, &format!("{contract}, 3C"));
         assert_eq!(state.legal(), state.hands[1] & must, "{contract}");
@@ -230,7 +229,7 @@ fn a_forced_discard_must_be_a_penalty_card() {
     play(&mut state, "queens, 3C, QH, 2C");
     assert_eq!(state.legal(), state.hands[3]);
     play(&mut state, "4D");
-    assert_eq!(state.excluded[3] & cards::QUEENS, cards::QUEENS);
+    assert_eq!(state.excluded[3] & QUEENS, QUEENS);
 }
 
 // Doubling
@@ -253,7 +252,7 @@ fn queen_trick(rules: Rules, given: [&str; 4], double: &str, plays: &str) -> [i3
         }
     }
     assert!(state.trick().is_empty(), "the trick is complete");
-    assert_eq!(state.captured.iter().sum::<Cards>() & cards::QUEENS, set("QS"));
+    assert_eq!(state.captured.iter().sum::<Cards>() & QUEENS, set("QS"));
     state.points
 }
 
@@ -480,7 +479,7 @@ fn a_deal_stops_when_no_points_are_left() {
 
 #[test]
 fn queens_and_diamonds_stop_with_the_last_penalty_card() {
-    for (contract, costly) in [("queens", cards::QUEENS), ("diamonds", cards::DIAMONDS)] {
+    for (contract, costly) in [("queens", QUEENS), ("diamonds", DIAMONDS)] {
         let mut state = start(no_doubling(), ["7H", "", "", ""]);
         play(&mut state, contract);
         while state.phase == Phase::Tricks {
@@ -505,6 +504,8 @@ fn a_refused_move_changes_nothing() {
     }
     assert_eq!(state.deal([0; 4]), Err(Error::NotDealing));
     assert_eq!(state, before);
+    assert_eq!(state.play(22).unwrap_err().to_string(), "7H is not legal now");
+    assert_eq!(state.play(64).unwrap_err().to_string(), "there is no move 64");
 }
 
 #[test]
@@ -523,6 +524,10 @@ fn a_deal_must_be_a_whole_deck() {
 
 #[test]
 fn names_read_back() {
+    for (suit, letter) in [(CLUBS, 'C'), (DIAMONDS, 'D'), (HEARTS, 'H'), (SPADES, 'S')] {
+        assert_eq!(suit.count_ones(), 13);
+        assert!(cards::each(suit).all(|card| cards::name(card).ends_with(letter)));
+    }
     for mv in 0..64 {
         assert_eq!(moves::parse(&moves::name(mv)), Some(mv));
     }

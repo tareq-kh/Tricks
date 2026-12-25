@@ -130,6 +130,22 @@ def test_cards_can_be_dealt_one_by_one():
     assert jax.tree.all(jax.tree.map(lambda a, b: (a == b).all(), state, at_once))
 
 
+def test_a_deal_in_progress_stays_secret():
+    game = twin.Trix()
+    step, view = jax.jit(game.apply_action), jax.jit(game.view)
+    random = np.random.default_rng(6)
+    order = random.permutation(52).reshape(13, 4)
+    # Seat 0 gets the same cards again, while the others get theirs in another order. The second
+    # state also still remembers something from the deal before.
+    other = order.copy()
+    other[:, 1:] = random.permutation(order[:, 1:].ravel()).reshape(13, 3)
+    a = game.new_initial_state()
+    b = a._replace(excluded=jnp.ones((4, 52), bool))
+    for card, other_card in zip(order.ravel(), other.ravel()):
+        assert jax.tree.all(jax.tree.map(lambda x, y: (x == y).all(), view(a, 0), view(b, 0)))
+        a, b = step(a, card), step(b, other_card)
+
+
 def test_the_jax_shuffle_is_fair():
     deals = jax.vmap(twin.shuffle)(jax.random.split(jax.random.key(0), 40_000))
     seats = np.asarray(deals)[:, :, None] == np.arange(4)

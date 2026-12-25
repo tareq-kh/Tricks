@@ -5,7 +5,8 @@ use crate::state::{Phase, State};
 /// Everything one player may know, and nothing else.
 ///
 /// While another player decides about doubling or new cards, `phase` and `to_move` say that the
-/// owner is about to play, because who is being asked is a secret.
+/// owner is about to play, because who is being asked is a secret. Only [`State::to_move`] says
+/// whose turn it really is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub seat: usize,

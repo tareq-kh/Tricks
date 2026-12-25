@@ -95,6 +95,18 @@ fn whole_matches_keep_every_promise() {
     }
 }
 
+/// Is a player deciding in secret about new cards or a double?
+fn is_asking(game: &Match) -> bool {
+    matches!(game.state.phase, Phase::Redeal | Phase::Double)
+}
+
+/// Answers a secret question so that the same cards get doubled as in the real match.
+fn answer_like(real: &Match, other: &mut Match) {
+    let doubled = real.state.doubled[other.state.to_move];
+    let yes = other.state.asked().filter(|&card| doubled >> card & 1 == 1);
+    other.play(yes.map_or(PASS, moves::double)).unwrap();
+}
+
 /// Plays the current deal of `real` again with other hidden cards. Returns nothing if the
 /// players would have seen something different.
 ///
@@ -107,12 +119,8 @@ fn same_table(before: &Match, real: &Match, start: usize, hands: [Cards; 4]) -> 
         return None;
     }
     other.play(CHOOSE + real.state.contract? as Move).unwrap();
-    if other.state.phase == Phase::Redeal {
-        other.play(PASS).unwrap();
-    }
-    while let Some(card) = other.state.asked() {
-        let yes = real.state.doubled[other.state.to_move] >> card & 1 == 1;
-        other.play(if yes { moves::double(card) } else { PASS }).unwrap();
+    while is_asking(&other) {
+        answer_like(real, &mut other);
     }
     if other.state.doubled != real.state.doubled {
         return None;
@@ -199,69 +207,59 @@ fn brute_force(
     could
 }
 
+/// Deals the cards this seat cannot see again, at random, but keeps what everyone knows. Returns
+/// nothing if the last cards fit nowhere.
+fn deal_unseen_again(game: &Match, seat: usize, random: &mut Random) -> Option<[Cards; 4]> {
+    let mut hands = [0; 4];
+    hands[seat] = game.state.hands[seat];
+    for card in each(unseen(game, seat)) {
+        let has_room = |s: &usize| *s != seat && hands[*s].count_ones() < 13;
+        let may_hold = |s: &usize| game.state.excluded[*s] >> card & 1 == 0;
+        let seats: Vec<_> = (0..4).filter(has_room).filter(may_hold).collect();
+        let choice = random.below(seats.len() as u32) as usize;
+        hands[*seats.get(choice)?] |= 1 << card;
+    }
+    Some(hands)
+}
+
 #[test]
 fn nobody_learns_who_is_asked_in_secret() {
     let mut random = Random(3);
-    let (mut asked_elsewhere, mut nobody_asked) = (0, 0);
+    let (mut somebody_else, mut nobody) = (0, 0);
     for seed in 0..3000 {
-        let rules = Rules::default();
-        let mut game = Match::new(None, rules);
+        let mut game = Match::new(None, Rules::default());
         let before = game.clone();
-        game.deal(shuffle(seed, 0, 0)).unwrap();
         let contract = [Contract::King, Contract::Queens, Contract::Trix][seed as usize % 3];
+        game.deal(shuffle(seed, 0, 0)).unwrap();
         game.play(CHOOSE + contract as Move).unwrap();
-        while matches!(game.state.phase, Phase::Double | Phase::Redeal) {
+        while is_asking(&game) {
             for seat in (0..4).filter(|&seat| seat != game.state.to_move) {
                 let view = game.view(seat);
                 assert_eq!((view.to_move, view.asked), (game.state.owner, None));
-                // Deal the hidden cards again, keeping what everyone knows.
-                let hidden: Vec<_> = each(unseen(&game, seat)).collect();
-                let mut hands = [0; 4];
-                hands[seat] = game.state.hands[seat];
-                for card in hidden {
-                    let known = |&s: &usize| {
-                        s != seat
-                            && hands[s].count_ones() < 13
-                            && game.state.excluded[s] >> card & 1 == 0
-                    };
-                    let seats: Vec<_> = (0..4).filter(known).collect();
-                    if seats.is_empty() {
-                        break;
-                    }
-                    hands[seats[random.below(seats.len() as u32) as usize]] |= 1 << card;
-                }
-                if hands.iter().any(|hand| hand.count_ones() != 13) {
-                    continue;
-                }
+
+                // With other hidden cards, somebody else is asked, or nobody. This seat must not
+                // notice, as long as the same cards have been doubled.
+                let Some(hands) = deal_unseen_again(&game, seat, &mut random) else { continue };
                 let mut other = before.clone();
                 other.deal(hands).unwrap();
                 other.play(CHOOSE + contract as Move).unwrap();
                 loop {
-                    let asking = matches!(other.state.phase, Phase::Double | Phase::Redeal);
-                    if other.state.doubled == game.state.doubled
-                        && !(asking && other.state.to_move == seat)
-                    {
+                    let asked = is_asking(&other).then_some(other.state.to_move);
+                    if other.state.doubled == game.state.doubled && asked != Some(seat) {
                         assert_eq!(other.view(seat), view);
-                        if asking {
-                            asked_elsewhere += (other.state.to_move != game.state.to_move) as i32;
-                        } else {
-                            nobody_asked += 1;
-                        }
+                        nobody += asked.is_none() as i32;
+                        somebody_else += asked.is_some_and(|s| s != game.state.to_move) as i32;
                     }
-                    if !asking {
+                    if asked.is_none() {
                         break;
                     }
-                    let yes = other
-                        .state
-                        .asked()
-                        .filter(|&card| game.state.doubled[other.state.to_move] >> card & 1 == 1);
-                    other.play(yes.map_or(PASS, moves::double)).unwrap();
+                    answer_like(&game, &mut other);
                 }
             }
             game.play(random.pick(game.state.legal())).unwrap();
         }
     }
-    assert!(asked_elsewhere > 1000 && nobody_asked > 1000, "{asked_elsewhere} {nobody_asked}");
+    assert!(somebody_else > 1000 && nobody > 1000, "{somebody_else} {nobody}");
 }
 
 #[test]
