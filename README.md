@@ -57,7 +57,7 @@ print(tables.scores.mean(axis=0))
 
 ## Play on a GPU
 
-`trix.jax_engine` is the same game written a second time, in [JAX](https://docs.jax.dev), so that training can keep the whole game on the GPU. Install it with `pip install ".[jax]"`, which runs on the processor. For an Nvidia card, also run `pip install "jax[cuda13]"`.
+`trix.jax_engine` is the same game written a second time, in [JAX](https://docs.jax.dev), for programs that keep the whole game on the GPU. Install it with `pip install ".[jax]"`, which runs on the processor. For an Nvidia card, also run `pip install "jax[cuda13]"`.
 
 ```python
 import jax
@@ -99,21 +99,21 @@ The other way round, a rule-based player against three search bots with 200 deal
 
 ## Train the networks overnight
 
-On a Linux computer with an Nvidia card:
+On a Linux computer with a C compiler:
 
 ```sh
 ./train.sh  # 10 hours, in the background
 ```
 
-It fetches everything it needs into the folder `.tools`, about 6 GB, and needs no root rights. After a few minutes it says how the learning goes. It goes on when you log out. After a stop, the same command goes on from there. `./train.sh 8 second` takes 8 hours and writes to `runs/second`.
+It fetches Rust into the folder `.tools`, needs no root rights and goes on when you log out. After a stop, the same command goes on from there. `./train.sh 8 second` takes 8 hours and writes to `runs/second`.
 
-One card is enough. The networks are small, and the processor decides how much they learn, because it plays all the practice deals.
+It uses all cores of the processor and no graphics card. Most of the time goes into playing the practice deals. The networks are small and need few numbers at a time, so the processor learns from these deals on the side. The more cores it has, the more the networks learn in a night.
 
-`runs/night/log.txt` shows how it goes. Only the lines with EXAM say how well the networks play: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` is the trained network. This lets it play against any other player:
+`runs/night/log.txt` shows how it goes. Only the lines with EXAM say how well the networks play: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
 
 ```sh
-cargo run --release --bin arena -- runs/night/network.trix search:200 100
-cargo run --release --bin arena -- runs/night/network.trix:100 search:200 100  # thinks ahead
+target/release/arena runs/night/network.trix search:200 100
+target/release/arena runs/night/network.trix:100 search:200 100  # thinks ahead
 ```
 
 In Python, `trix.Network.load("runs/night/network.trix")` reads it. Give that to `match.bot_move` or `match.expected_points` as `network`. With `deals=100`, it thinks ahead too.
@@ -135,10 +135,10 @@ There are six networks: one for each contract, and one that chooses the contract
 | Folder | What is in it |
 | --- | --- |
 | `engine` | The rules, in Rust |
-| `bots` | The computer players, their practice deals and the arena, in Rust |
+| `bots` | The computer players, their training and the arena, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
-| `python/trix/train.py`, `train.sh` | The training of the networks |
+| `train.sh` | Starts the training |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
 | `tests` | Tests for the package and the table, and the comparison of both engines |
 

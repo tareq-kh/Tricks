@@ -118,6 +118,26 @@ def test_the_search_bot_beats_the_rule_based_player():
     assert total / 16 > 100
 
 
+def test_a_network_plays_and_thinks_ahead(tmp_path):
+    random = np.random.default_rng(0)
+    layers = [2112, 512, 128, 64]
+    weights = 6 * sum((a + 1) * b for a, b in zip(layers, layers[1:]))
+    file = tmp_path / "network.trix"
+    parts = [np.array(layers, "<u4"), np.zeros(32, "<f4"), random.normal(0, 0.1, weights)]
+    parts[2] = parts[2].astype("<f2")
+    file.write_bytes(b"trixnet1" + b"".join(part.tobytes() for part in parts))
+    network = trix.Network.load(file)
+    match = trix.Match(seed=1)
+    while match.deal < 2:
+        assert match.bot_move(deals=2, network=network) in match.legal()
+        points = match.expected_points(deals=2, network=network)
+        assert sorted(points) == sorted(match.legal())
+        match.play(match.bot_move(network=network))
+    file.write_bytes(file.read_bytes()[:-1])
+    with pytest.raises(ValueError, match="not a network"):
+        trix.Network.load(file)
+
+
 def test_house_rules_are_checked():
     with pytest.raises(ValueError):
         trix.Rules(contract_order=("king",) * 5)

@@ -5,8 +5,10 @@
 pub mod arena;
 mod belief;
 pub mod inputs;
+pub mod learner;
 pub mod network;
 pub mod practice;
 pub mod search;
 pub mod simple;
 pub mod table;
+pub mod training;

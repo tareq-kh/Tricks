@@ -1,8 +1,7 @@
 //! A player that has learned what its moves are worth.
 //!
 //! There is one small neural network for each contract and one for choosing the contract. For every
-//! legal move it says how many points the player can still expect in this deal. `trix.train`
-//! trains them.
+//! legal move it says how many points the player can still expect in this deal.
 
 use trix_engine::cards::each;
 use trix_engine::moves::{CHOOSE, Move};
@@ -17,8 +16,8 @@ pub const SIZES: [usize; 4] = [WORDS * 64, FIRST, SECOND, 64];
 /// One network for each contract, and the last one for choosing.
 pub const PARTS: usize = 6;
 
-const FIRST: usize = 512;
-const SECOND: usize = 128;
+pub const FIRST: usize = 512;
+pub const SECOND: usize = 128;
 
 /// The first layer counts in steps of 1/256. So it stays exact, and takes half the memory.
 const STEPS: f32 = 256.0;
@@ -63,8 +62,7 @@ pub fn part(view: &View) -> usize {
 }
 
 impl Network {
-    /// Reads the file that `trix.train` writes. Its numbers are little-endian: the sizes of the
-    /// layers as 32-bit integers, `later` as 32-bit floats and the weights as 16-bit floats.
+    /// Reads what [`file`] has written.
     pub fn new(file: &[u8]) -> Result<Network, &'static str> {
         const OTHER: &str = "this is not a network for this version of Trix";
         let (magic, rest) = file.split_at_checked(MAGIC.len()).ok_or(OTHER)?;
@@ -120,10 +118,27 @@ impl Network {
         })
     }
 
+    /// What one of the networks answers to these inputs, without `later`.
+    pub fn guess(&self, part: usize, inputs: &Inputs, legal: u64) -> Vec<(Move, f32)> {
+        let layers = &self.parts[part];
+        let mut first = layers.first_bias;
+        layers.change(&mut first, &[0; WORDS], inputs);
+        layers.last(&first, legal).collect()
+    }
+
     /// What the owner can still expect from the other contracts after choosing this one.
     pub fn later(&self, legal: u64, contract: Move) -> f32 {
         self.later[(legal >> CHOOSE & !(1 << (contract - CHOOSE))) as usize]
     }
+}
+
+/// The file for these networks. Its numbers are little-endian: the sizes of the layers as 32-bit
+/// integers, `later` as 32-bit floats and the weights as 16-bit floats.
+pub fn file(weights: impl Iterator<Item = f32>, later: &[f32; 32]) -> Vec<u8> {
+    let sizes = SIZES.iter().flat_map(|&size| (size as u32).to_le_bytes());
+    let later = later.iter().flat_map(|later| later.to_le_bytes());
+    let weights = weights.flat_map(|weight| to_half(weight).to_le_bytes());
+    MAGIC.iter().copied().chain(sizes).chain(later).chain(weights).collect()
 }
 
 /// How many weights each of the networks has.
@@ -225,7 +240,7 @@ impl Part {
 
 /// `sum + a * b`, in one step where the processor can.
 #[inline(always)]
-fn add_product(sum: f32, a: f32, b: f32) -> f32 {
+pub(crate) fn add_product(sum: f32, a: f32, b: f32) -> f32 {
     if cfg!(target_feature = "fma") { a.mul_add(b, sum) } else { sum + a * b }
 }
 
@@ -239,9 +254,22 @@ fn half(bits: u16) -> f32 {
     }
 }
 
+/// The nearest 16-bit float.
+fn to_half(value: f32) -> u16 {
+    let size = value.abs().min(65504.0);
+    let bits = match size.to_bits() >> 23 {
+        exponent @ 113.. => {
+            let rest = size * 2f32.powi(137 - exponent as i32);
+            1024 * (exponent as u16 - 113) + rest.round() as u16
+        }
+        _ => (size * 2f32.powi(24)).round() as u16,
+    };
+    bits | u16::from(value.is_sign_negative()) << 15
+}
+
 #[cfg(test)]
 mod tests {
-    use super::half;
+    use super::{half, to_half};
 
     #[test]
     fn it_reads_16_bit_floats() {
@@ -255,5 +283,16 @@ mod tests {
             (0x7BFF, 65504.0),
         ];
         known.into_iter().for_each(|(bits, value)| assert_eq!(half(bits), value));
+    }
+
+    #[test]
+    fn it_writes_16_bit_floats() {
+        for bits in (0..0x7C00).flat_map(|bits| [bits, bits | 0x8000]) {
+            assert_eq!(to_half(half(bits)), bits);
+            // A little more or less changes nothing.
+            assert_eq!(to_half(half(bits) * 1.0002), bits);
+            assert_eq!(to_half(half(bits) * 0.9998), bits);
+        }
+        assert_eq!(to_half(1e9), 0x7BFF);
     }
 }
