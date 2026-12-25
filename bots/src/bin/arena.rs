@@ -49,10 +49,13 @@ impl Player {
     }
 }
 
-/// How the first player did in one match, compared with the average of the four players.
+/// How the first player did in one match.
 #[derive(Default)]
 struct Outcome {
+    /// How many points more than the average of the four players, for each contract.
     points: [f64; 5],
+    /// 1 for winning the match. Players who share the first place share this 1 too.
+    win: f64,
     moves: u32,
     time: Duration,
     longest: Duration,
@@ -80,6 +83,10 @@ fn play(one: Player, others: Player, seed: u64, seat: usize) -> Outcome {
     for deal in &game.results {
         let average = f64::from(deal.points.iter().sum::<i32>()) / 4.0;
         outcome.points[deal.contract as usize] += f64::from(deal.points[seat]) - average;
+    }
+    let scores = game.state.scores;
+    if scores.iter().all(|&score| score <= scores[seat]) {
+        outcome.win = 1.0 / scores.iter().filter(|&&score| score == scores[seat]).count() as f64;
     }
     outcome
 }
@@ -125,8 +132,10 @@ fn main() {
         outcomes.iter().for_each(|(game, outcome)| values[*game as usize] += value(outcome) / 4.0);
         average(&values)
     };
-    let (points, margin) = per_match(&|outcome| outcome.points.iter().sum());
     println!("{} among three {}: {} matches, each from all 4 seats", args[0], args[1], matches);
+    let (wins, margin) = per_match(&|outcome| 100.0 * outcome.win);
+    println!("{wins:9.1}% of the matches won, give or take {margin:.1}");
+    let (points, margin) = per_match(&|outcome| outcome.points.iter().sum());
     println!("{points:+9.1} points a match, give or take {margin:.1}");
     for contract in Contract::ALL {
         let (points, margin) = per_match(&|outcome| outcome.points[contract as usize]);
