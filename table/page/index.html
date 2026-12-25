@@ -25,9 +25,12 @@
     <button id="open-hands" aria-pressed="false">Show hands</button>
     <button id="save">Save or load</button>
     <button id="settings">Settings</button>
+    <!-- On claude.ai these two appear and work by themselves. -->
+    <claude-comment hidden><button>Comment</button></claude-comment>
+    <claude-share hidden><button>Share</button></claude-share>
   </nav>
   <button class="narrow" popovertarget="pad">Scores</button>
-  <button class="phone" popovertarget="nav">Menu</button>
+  <button class="menu" popovertarget="nav">Menu</button>
 </header>
 
 <main>
@@ -79,7 +82,7 @@
     </fieldset>
     <label class="field"><span>Match number</span> <input id="seed" inputmode="numeric" autocomplete="off" placeholder="Random"></label>
     <p class="note">The same number always deals the same cards. This match is number <span id="seed-now"></span>.</p>
-    <div class="buttons"><button id="start" value="start" class="main" autofocus>Start</button><button value="">Cancel</button></div>
+    <div class="buttons"><button id="start" value="start" class="main">Start</button><button value="">Cancel</button></div>
   </form>
 </dialog>
 
@@ -89,7 +92,7 @@
     <p>This text is the whole match. Keep it anywhere, and paste one here to load it.</p>
     <textarea id="match-text" rows="6" spellcheck="false" aria-label="The match as text"></textarea>
     <p id="save-note" class="note" role="status"></p>
-    <div class="buttons"><button type="button" id="copy" class="main" autofocus>Copy</button><button type="button" id="load">Load this text</button><button value="">Close</button></div>
+    <div class="buttons"><button type="button" id="copy" class="main">Copy</button><button type="button" id="load">Load this text</button><button value="">Close</button></div>
   </form>
 </dialog>
 

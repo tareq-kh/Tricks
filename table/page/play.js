@@ -272,7 +272,9 @@ function openNewMatch() {
   $("rule-order").value = game.rules.contract_order?.join(",") ?? "";
   $("seed").value = "";
   $("seed-now").textContent = game.seed;
+  $("new-dialog").returnValue = ""; // Escape would give the last answer again
   $("new-dialog").showModal();
+  $("start").focus();
 }
 
 function startNewMatch() {
@@ -292,6 +294,7 @@ function openSave() {
   $("match-text").value = game.save();
   $("save-note").textContent = "";
   $("save-dialog").showModal();
+  $("copy").focus();
 }
 
 async function copyMatch() {
@@ -308,7 +311,8 @@ function loadMatch() {
   try {
     game.load($("match-text").value);
   } catch (error) {
-    $("save-note").textContent = `Nothing was loaded, because the text does not work: ${error.message}.`;
+    const why = error.constructor === Error ? error.message : "it is not a saved match";
+    $("save-note").textContent = `This text cannot be loaded: ${why}.`;
     return;
   }
   $("save-dialog").close();
@@ -360,7 +364,8 @@ function listen() {
     remember();
   });
   $("settings-dialog").addEventListener("close", carryOn);
-  $("nav").addEventListener("click", () => $("nav").hidePopover());
+  // What claude.ai opens next to its own buttons needs them to stay.
+  $("nav").addEventListener("click", ({ target }) => target.closest("claude-comment, claude-share") || $("nav").hidePopover());
   addEventListener("keydown", () => (byKeyboard = true), true);
   addEventListener("pointerdown", () => (byKeyboard = false), true);
   new ResizeObserver(() => now && render()).observe($("felt"));

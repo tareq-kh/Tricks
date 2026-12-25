@@ -12,7 +12,7 @@
   --red: #c11f2e;
 }
 * { box-sizing: border-box; min-width: 0; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; touch-action: manipulation; }
 body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -39,9 +39,9 @@ button {
 button:hover:not(:disabled) { border-color: var(--brass); background: #dcae5a26; }
 button:disabled { opacity: 0.45; cursor: default; }
 button[aria-pressed="true"], button.main { background: var(--brass); border-color: var(--brass); color: #2a170f; font-weight: 600; }
-button.main:hover:not(:disabled) { background: #edc579; }
+button.main:hover:not(:disabled), button[aria-pressed="true"]:hover:not(:disabled) { background: #edc579; }
 :focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
-.narrow, .phone { display: none; }
+.narrow, .menu { display: none; }
 
 header { display: flex; align-items: center; gap: 6px; padding: 7px 16px 0; font-size: 14px; }
 h1 { margin-inline-end: auto; font: 600 24px/1.2 var(--title); white-space: nowrap; }
@@ -61,6 +61,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
   position: relative;
   height: 100%;
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
   border-radius: 7px;
   background: radial-gradient(ellipse at 50% 42%, #1b7460, var(--felt) 45%, var(--deep));
   box-shadow: 0 0 0 2px #1a0d07, 0 0 0 3px var(--brass), inset 0 3px 22px #0009;
@@ -315,7 +317,7 @@ dialog {
 dialog::backdrop { background: #0a0503a6; }
 fieldset { margin: 14px 0 0; padding: 0; border: 0; }
 legend { padding: 0; font-weight: 600; color: var(--brass); }
-label { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+label { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 0; line-height: 1.3; cursor: pointer; }
 .field { justify-content: space-between; gap: 14px; margin-top: 6px; cursor: default; }
 input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--brass); }
 select, textarea, input:not([type="checkbox"], [type="radio"]) {
@@ -358,9 +360,9 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
   #pad button { min-height: 44px; margin: 12px auto 4px; border-color: #23407f; background: #fff; font-family: var(--sans); }
 }
 
-/* Phones: the buttons go into a menu. */
-@media (max-width: 619px) {
-  .phone { display: block; }
+/* Narrower ones: the buttons go into a menu. */
+@media (max-width: 899px) {
+  .menu { display: block; }
   header { padding: 6px 8px 0; font-size: 15px; }
   header button { min-height: 40px; padding: 4px 14px; }
   nav:not(:popover-open) { display: none; }
@@ -374,16 +376,20 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
     background: #2c1810;
     box-shadow: 0 12px 30px #000b;
   }
-  nav button { min-width: 180px; min-height: 44px; text-align: left; }
+  nav button { width: 100%; min-width: 180px; min-height: 44px; text-align: left; }
+}
+
+/* Phones. */
+@media (max-width: 619px) {
   main { padding: 6px; }
   #frame { padding: 8px; border-radius: 12px; background-size: 8px 8px; }
   #plaque { top: 5px; left: 9px; }
   #plaque b { font-size: 18px; }
   #plaque .english { margin-inline-start: 5px; font-size: 15px; }
   #progress { top: 7px; right: 9px; }
-  .seat { width: 84px; padding: 3px 7px 4px; }
+  .seat { column-gap: 3px; width: 84px; padding: 3px 6px 4px; }
   .seat .total { font-size: 16px; }
-  .seat .now { font-size: 13px; }
+  .seat .now { font-size: 12px; }
   .contracts { width: 340px; }
   .contracts button { min-height: 72px; padding: 6px 4px 8px; }
   #panel { padding: 10px 10px 12px; }

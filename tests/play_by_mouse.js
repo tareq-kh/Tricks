@@ -69,7 +69,7 @@ async function play(browser, { seed, rules, people, by }) {
   };
   const button = (name) => page.getByRole("button", { name, exact: true });
   const command = async (name) => {
-    if (by === "finger") await press(button("Menu"));
+    if (await button("Menu").isVisible()) await press(button("Menu"));
     await press(button(name));
   };
   /** Waits until the page wants something else from a person than `before`, in this match. */
@@ -154,6 +154,10 @@ async function play(browser, { seed, rules, people, by }) {
   const other = await context.newPage();
   await other.goto(PAGE);
   await other.evaluate(() => document.getElementById("save").click());
+  const before = await other.evaluate(() => game.save());
+  await other.locator("#match-text").fill(save.replace('"moves":[', '"moves":["2C",'));
+  await other.locator("#load").click();
+  check((await other.evaluate(() => game.save())) === before, "a text that does not work changed the match");
   await other.locator("#match-text").fill(save);
   await other.locator("#load").click();
   const loaded = await (await other.waitForFunction(() => look())).jsonValue();
