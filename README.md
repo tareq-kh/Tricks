@@ -2,7 +2,19 @@
 
 The card game Trix (تركس) as a program: first the game itself, then a table to play it with the mouse, and finally an AI that beats people at it.
 
-This is the first part, the game engine. It has no screen yet. Programs play it directly.
+The game and the table are finished. The AI comes next. Until then, a simple rule-based player takes the other three seats.
+
+## Play with the mouse
+
+Download [trix.html](trix.html) and open it in a browser. This one file is the whole table, with nothing to install. It works on a phone too.
+
+Click a card to play it. Cards you may not play are grey. A click on the empty table makes the others hurry. The buttons do the rest:
+
+- **Hint** shows what the rule-based player would do, and **Take back** undoes your last choice.
+- **Replay deal** starts the same cards again, **Last trick** shows it once more, and **Show hands** opens all four hands.
+- **New match** has the house rules. The same match number always deals the same cards.
+- **Save or load** turns the match into text. `trix.Match.load` in Python reads that text too.
+- **Settings** has the speed of the others, and the seats you play yourself.
 
 ## Play a match from Python
 
@@ -70,6 +82,7 @@ Both versions must always agree. They are compared after every move on the same 
 | --- | --- |
 | `engine` | The rules, in Rust |
 | `bots` | The rule-based player, in Rust |
+| `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
 | `tests` | Tests for the package, and the comparison of both engines |
@@ -83,3 +96,19 @@ python tests/cross_check.py 1000000  # both engines on a million deals, a few mi
 ```
 
 The last two test the installed package, so install it again after every change.
+
+One test plays whole matches on the table in a real browser and checks every score. It is skipped unless you have [Node](https://nodejs.org) and run this once:
+
+```sh
+npm install --no-save playwright
+npx playwright install chromium
+```
+
+## Change the table
+
+After a change in `table`, `engine` or `bots`, build `trix.html` again:
+
+```sh
+rustup target add wasm32-unknown-unknown  # once
+python table/build.py
+```

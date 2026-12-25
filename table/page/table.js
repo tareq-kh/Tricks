@@ -60,7 +60,8 @@ function show(now, { rules, open, trick, turn, can, dealing }) {
   style.setProperty("--card", `${size.card}px`);
   style.setProperty("--middle", `${size.middle}px`);
   style.setProperty("--bar", `${size.barTop}px`);
-  style.setProperty("--sides", `${size.narrow ? 20 : 2 * size.plate + 40}px`);
+  style.setProperty("--panel", `${size.panel}px`);
+  style.setProperty("--columns", size.columns);
   $("felt").classList.toggle("layout", now.contract === "trix");
 
   showCards(now, size, { open, trick, can, dealing });
@@ -99,8 +100,9 @@ function showCards(now, size, { open, trick, can, dealing }) {
     element.classList.toggle("best", best?.[1] === card);
     element.classList.toggle("twice", !place.gone && now.doubled.some((cards) => cards.includes(card)));
     element.classList.remove("hinted");
-    element.setAttribute("aria-hidden", !place.up || place.gone);
-    element.ariaLabel = nameOf(card);
+    const visible = place.up && !place.gone;
+    element.ariaHidden = !visible;
+    element.ariaLabel = visible ? nameOf(card) : null;
   });
 }
 

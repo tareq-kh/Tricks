@@ -1,46 +1,52 @@
 // How the match runs: the other players' turns, your clicks, the questions and the buttons.
 
-// For each speed: how long a player thinks, how long a finished trick stays, how fast cards move.
+// For each speed, in milliseconds: how long a player thinks, how long a full trick or a spoken word
+// stays, and how long a card takes to move.
 const SPEEDS = {
   slow: [1300, 2300, 450],
-  normal: [650, 1300, 340],
-  fast: [200, 600, 200],
+  normal: [550, 1200, 320],
+  fast: [180, 550, 200],
   instant: [0, 0, 0],
 };
 
 const options = { speed: "normal", people: [true, false, false, false], openHands: false };
 let now; // the match, as the engine describes it
 let run = 0; // goes up whenever the match takes another course, which stops whatever was going on
-let peeking = false; // whether the last trick is shown again
-let shownDeals = -1; // how many deals were finished when the cards were last dealt
+let settling = false; // whether the last move is still being shown
+let peeking = false; // whether the last trick is being shown again
+let question = ""; // what the panel says
+let shownDeal = -1; // the deal whose cards were dealt on the screen
 let byKeyboard = false; // whether the last thing pressed was a key
+let hurry = () => {}; // ends the pause that is going on
 
 const isPerson = (seat) => options.people[seat];
+const isOver = () => now.phase === "deal" || now.phase === "over";
 const isSecret = () => now.phase === "double" || now.phase === "redeal";
 const isPlaying = () => now.phase === "tricks" || now.phase === "layout";
 const mustPass = () => now.phase === "layout" && now.legal[0] === PASS;
 
-/** Shows the match as it is now. A finished trick can stay in the middle for a moment. */
-function render(finished = false) {
-  const inTricks = now.contract && now.contract !== "trix";
+/** Shows the match as it is now. */
+function render() {
+  const seat = now.to_move;
+  const inTricks = Boolean(now.contract) && now.contract !== "trix";
   const count = now.plays.length;
-  const start = count - (count % 4) - (finished || peeking ? 4 : 0);
-  const trick = inTricks ? now.plays.slice(start, start + 4) : [];
-  const over = now.phase === "deal" || now.phase === "over";
+  const start = count - (count % 4) - (peeking || (settling && count % 4 === 0) ? 4 : 0);
+  const waits = !settling && !isOver() && isPerson(seat) && !mustPass();
+  const plays = waits && !peeking && isPlaying();
   // Nobody may see that another player is being asked something. It looks like the owner's turn.
-  const turn = over || finished ? null : isSecret() && !isPerson(now.to_move) ? now.owner : now.to_move;
-  const yours = isPlaying() && !finished && !peeking && isPerson(now.to_move) && !mustPass();
+  const turn = isSecret() && !isPerson(seat) ? now.owner : seat;
   show(now, {
     rules: game.rules,
-    open: SEATS.map((_, seat) => isPerson(seat) || options.openHands || over),
-    trick,
-    turn,
-    can: { cards: yours ? now.legal : [], hand: yours ? now.hands[now.to_move] : [] },
-    dealing: now.phase === "choose" && shownDeals !== now.deal,
+    open: SEATS.map((_, seat) => isPerson(seat) || options.openHands || (isOver() && !settling)),
+    trick: inTricks ? now.plays.slice(Math.max(start, 0), start + 4) : [],
+    turn: settling || isOver() ? null : turn,
+    can: { cards: plays ? now.legal : [], hand: plays ? now.hands[seat] : [] },
+    dealing: now.phase === "choose" && shownDeal !== now.deal,
   });
-  if (now.phase === "choose") shownDeals = now.deal;
-  $("status").textContent = finished || over ? "" : statusText();
-  $("hint").disabled = over || finished || !isPerson(now.to_move) || mustPass();
+  if (now.phase === "choose") shownDeal = now.deal;
+  ask(settling || peeking ? "" : openQuestion());
+  $("status").textContent = statusText();
+  $("hint").disabled = !waits || peeking;
   $("back").disabled = lastChoice() < 0;
   $("replay").disabled = now.moves.length === 0;
   $("last").disabled = !inTricks || count < 4;
@@ -50,32 +56,35 @@ function render(finished = false) {
 
 function statusText() {
   const seat = now.to_move;
-  if (isSecret() && !isPerson(seat)) return "";
+  if (settling && now.contract !== "trix" && now.plays.length && now.plays.length % 4 === 0) {
+    const [taker] = winner(now.plays.slice(-4));
+    return `${SEATS[taker]} ${taker === 0 ? "take" : "takes"} the trick`;
+  }
+  if (settling || isOver() || isSecret()) return "";
   if (!isPerson(seat)) return `${SEATS[seat]} to ${now.phase === "choose" ? "pick a contract" : "play"}`;
   const who = seat === 0 ? "" : `${SEATS[seat]}: `;
-  if (now.phase === "layout") return who + (mustPass() ? "Nothing fits, so you pass." : "Your turn. Lay a card.");
+  if (now.phase === "layout") return who + (mustPass() ? "Nothing fits, so you pass." : "Lay a card.");
   if (now.phase !== "tricks") return "";
   const inTrick = now.plays.length % 4;
   const hand = now.hands[seat];
   if (inTrick === 0) {
     const barred = hand.some((card) => suitOf(card) === 2) && !now.legal.some((card) => suitOf(card) === 2);
-    return who + (barred ? "You lead, but not a heart yet." : "You lead.");
+    return who + (barred ? "You lead. No hearts yet." : "You lead.");
   }
   const led = suitOf(now.plays.at(-inTrick)[1]);
   if (now.legal.every((card) => suitOf(card) === led)) return `${who}Follow ${SUIT_NAMES[led]}.`;
   const free = now.legal.length === hand.length;
-  return `${who}No ${SUIT_NAMES[led]}: ${free ? "play any card" : "throw a penalty card"}.`;
+  return `${who}No ${SUIT_NAMES[led]}: ${free ? "any card" : "a penalty card"}.`;
 }
 
 /** Lets the others play until a person has to decide or a deal is over. */
 async function carryOn() {
   const mine = ++run;
-  peeking = false;
+  settling = peeking = false;
   now = game.look();
   for (;;) {
     render();
-    ask();
-    if (now.phase === "deal" || now.phase === "over") return;
+    if (isOver()) return;
     if (isPerson(now.to_move) && !mustPass()) {
       // A clicked card is gone, and the focus with it. Someone at the keyboard needs it back.
       if (byKeyboard) document.querySelector("#panel [data-move]:enabled, .card.can")?.focus({ preventScroll: true });
@@ -90,27 +99,29 @@ async function carryOn() {
 }
 
 /** Makes a move and gives everyone time to see it. */
-async function make(move, mine = run) {
+async function make(move, mine) {
   const { to_move: seat, phase } = now;
-  const [thinking, looking] = SPEEDS[options.speed];
   game.play(move);
   now = game.look();
   remember();
+  const isFull = phase === "tricks" && now.plays.length % 4 === 0;
+  settling = isFull || move >= CHOOSE || isOver();
   peeking = false;
-  ask(null);
   tell(seat, move, phase);
-  const trickIsFull = phase === "tricks" && now.plays.length % 4 === 0;
-  const isNews = move >= CHOOSE;
-  render(trickIsFull);
-  if (trickIsFull) await pause(looking);
-  else if (isNews || now.phase === "deal" || now.phase === "over") await pause(looking);
-  if (mine === run && move === REDEAL) {
+  render();
+  if (settling) await pause(SPEEDS[options.speed][1]);
+  if (mine !== run) return;
+  settling = false;
+  if (move === REDEAL) {
     game.deal();
     now = game.look();
   }
 }
 
-const pause = (time) => new Promise((done) => setTimeout(done, time));
+const pause = (time) => new Promise((done) => {
+  hurry = done;
+  setTimeout(done, time);
+});
 
 /** Says aloud what others can hear: contracts, doubles, new cards and passes in Trix. */
 function tell(seat, move, phase) {
@@ -129,61 +140,67 @@ function tell(seat, move, phase) {
   bubble.timer = setTimeout(() => bubble.classList.remove("on"), Math.max(SPEEDS[options.speed][1], 500));
 }
 
-/** Opens the question that the match is waiting for, or closes the panel. */
-function ask(state = now) {
-  const panel = $("panel");
-  const seat = state?.to_move;
-  const over = state?.phase === "deal" || state?.phase === "over";
-  const asks = state && (over || (isPerson(seat) && ["choose", "double", "redeal"].includes(state.phase)));
-  panel.hidden = !asks;
-  if (!asks) return;
-  const who = seat === 0 ? "" : `${SEATS[seat]}: `;
-  if (over) {
-    panel.innerHTML = outcome(state);
-  } else if (state.phase === "choose") {
-    panel.innerHTML = `<h2>${who}${state.used.length ? "Pick your next contract" : "Your kingdom. Pick a contract"}</h2>
+/** Shows this in the panel, or closes it. A panel that stays the same keeps its focus and its hint. */
+function ask(html) {
+  $("panel").hidden = !html;
+  if (html === question) return;
+  question = html;
+  $("panel").innerHTML = html;
+  $("next")?.focus({ preventScroll: true });
+}
+
+/** What a person has to decide in the panel, or the result of a finished deal, as HTML. */
+function openQuestion() {
+  if (isOver()) return outcome();
+  if (isPlaying() || !isPerson(now.to_move)) return "";
+  const who = now.to_move === 0 ? "" : `${SEATS[now.to_move]}: `;
+  if (now.phase === "choose") {
+    return `<h2>${who}${now.used.length ? "Pick your next contract" : "Your kingdom. Pick a contract"}</h2>
       <div class="contracts">${CONTRACTS.map((contract, i) => `
-        <button data-move="${CHOOSE + i}" ${state.legal.includes(CHOOSE + i) ? "" : "disabled"}>
+        <button data-move="${CHOOSE + i}" ${now.legal.includes(CHOOSE + i) ? "" : "disabled"}>
           <b lang="ar">${NAMES[contract].arabic}</b><strong>${NAMES[contract].full}</strong><small>${priceOf(contract, game.rules)}</small>
         </button>`).join("")}</div>`;
-  } else if (state.phase === "double") {
-    const price = state.asked === 46 ? 75 : 25;
-    panel.innerHTML = `<h2>${who}Double ${signOf(state.asked)}?</h2>
-      <p>Everyone will see that you hold it. Whoever takes it loses ${2 * price}, and you win ${price}.</p>
-      <p>If you do not double, nobody learns anything.</p>
-      <div class="buttons"><button class="main" data-move="${DOUBLE[state.asked]}">Double it</button><button data-move="${PASS}">Keep quiet</button></div>`;
-  } else {
-    panel.innerHTML = `<h2>${who}Demand new cards?</h2>
-      <p>With these low cards you may throw the deal in. The owner then picks a contract again.</p>
+  }
+  if (now.phase === "redeal") {
+    return `<h2>${who}Demand new cards?</h2>
+      <p>You hold the lowest cards, so you may throw this deal in. The owner then picks a contract again.</p>
+      <p>If you keep this hand, nobody learns anything.</p>
       <div class="buttons"><button class="main" data-move="${REDEAL}">New cards</button><button data-move="${PASS}">Keep this hand</button></div>`;
   }
-  if (over) $("next").focus({ preventScroll: true });
+  const price = now.asked === 46 ? 75 : 25;
+  return `<h2>${who}Double ${signOf(now.asked)}?</h2>
+    <p>Everyone sees that you hold it. Whoever takes it loses ${2 * price}, and you win ${price}.</p>
+    <p>${game.rules.own_double_pays_leader
+      ? `If you win it yourself after someone else led, you lose ${2 * price} and they win ${price}.`
+      : `If you win it yourself, you lose ${price}, as usual.`}</p>
+    <div class="buttons"><button class="main" data-move="${DOUBLE[now.asked]}">Double it</button><button data-move="${PASS}">Keep quiet</button></div>`;
 }
 
 /** The result of a deal, or of the whole match after the last one. */
-function outcome(state) {
-  const { contract, points } = state.results.at(-1);
-  const last = state.plays.at(-1);
+function outcome() {
+  const { contract, points, doubled } = now.results.at(-1);
+  const taker = SEATS[now.captured.findIndex((cards) => cards.includes(46))];
+  const holder = SEATS[doubled.findIndex((cards) => cards.includes(46))];
   const why = {
-    king: "K♥ is taken.",
+    king: `${taker} took K♥.${holder ? ` ${holder} had doubled it.` : ""}`,
     queens: "All four queens are taken.",
     diamonds: "All the diamonds are taken.",
     ltoosh: "All 13 tricks are taken.",
-    trix: `${SEATS[last[0]]} ran out third, so the deal is over.`,
+    trix: `${SEATS[now.plays.at(-1)[0]]} ran out third, so the deal is over.`,
   }[contract];
-  const order = [0, 1, 2, 3].sort((a, b) => state.scores[b] - state.scores[a] || a - b);
-  const best = order.filter((seat) => state.scores[seat] === state.scores[order[0]]).map((seat) => SEATS[seat]);
-  const place = ["", "second", "third", "last"][order.filter((seat) => state.scores[seat] > state.scores[0]).length];
-  const title = state.phase === "deal"
+  const order = [0, 1, 2, 3].sort((a, b) => now.scores[b] - now.scores[a] || a - b);
+  const best = order.filter((seat) => now.scores[seat] === now.scores[order[0]]).map((seat) => SEATS[seat]);
+  const place = ["", "second", "third", "last"][order.filter((seat) => now.scores[seat] > now.scores[0]).length];
+  const title = now.phase === "deal"
     ? NAMES[contract].full
     : best.length > 1 ? `${best.join(" and ")} share first place` : best[0] === "You" ? "You win the match" : `${best[0]} wins the match`;
-  const note = state.phase === "deal" ? why : place && !best.includes("You") ? `You come ${place}.` : "";
+  const note = now.phase === "deal" ? why : place && !best.includes("You") ? `You come ${place}.` : "";
   return `<h2>${title}</h2><p>${note}</p>
     <table class="outcome"><thead><tr><th scope="col">Player</th><th scope="col">This deal</th><th scope="col">Total</th></tr></thead>
-    <tbody>${(state.phase === "deal" ? [0, 1, 2, 3] : order).map((seat) => `
-      <tr class="${seat === 0 ? "you" : ""}"><th scope="row">${SEATS[seat]}</th><td>${signed(points[seat])}</td><td>${signed(state.scores[seat])}</td></tr>`).join("")}
+    <tbody>${(now.phase === "deal" ? [0, 1, 2, 3] : order).map((seat) => `
+      <tr class="${seat === 0 ? "you" : ""}"><th scope="row">${SEATS[seat]}</th><td>${signed(points[seat])}</td><td>${signed(now.scores[seat])}</td></tr>`).join("")}
     </tbody></table>
-    <div class="buttons"><button id="next" class="main">${state.phase === "deal" ? "Next deal" : "New match"}</button></div>`;
+    <div class="buttons"><button id="next" class="main">${now.phase === "deal" ? "Next deal" : "New match"}</button></div>`;
 }
 
 /** A click on a card or on an answer. */
@@ -205,25 +222,25 @@ function goBack(count) {
 }
 
 function replayDeal() {
-  const done = now.phase === "deal" || now.phase === "over" ? now.deal - 1 : now.deal;
+  const done = isOver() ? now.deal - 1 : now.deal;
   const first = (deal) => now.turns.findIndex((turn) => turn[1] === deal);
   goBack(first(done) >= 0 ? first(done) : first(done - 1));
 }
 
-async function peek() {
+/** Shows the last trick again for a moment, or until the next click. */
+function peek() {
   peeking = !peeking;
-  render();
-  const mine = run;
-  if (!peeking) return;
-  await pause(2500);
-  if (mine === run && peeking) {
+  clearTimeout(peek.timer);
+  peek.timer = setTimeout(() => {
     peeking = false;
     render();
-  }
+  }, 3000);
+  render();
 }
 
 function newMatch(seed, rules) {
   game.start(seed, rules);
+  shownDeal = -1;
   remember();
   carryOn();
 }
@@ -246,11 +263,6 @@ function recall(name) {
   }
 }
 
-function openMenu(open) {
-  $("nav").classList.toggle("on", open);
-  $("menu").setAttribute("aria-expanded", open);
-}
-
 function setSpeed() {
   document.documentElement.style.setProperty("--move", `${SPEEDS[options.speed][2]}ms`);
 }
@@ -259,6 +271,7 @@ function openNewMatch() {
   for (const rule of SWITCHES) $(`rule-${rule}`).checked = game.rules[rule];
   $("rule-order").value = game.rules.contract_order?.join(",") ?? "";
   $("seed").value = "";
+  $("seed-now").textContent = game.seed;
   $("new-dialog").showModal();
 }
 
@@ -295,7 +308,7 @@ function loadMatch() {
   try {
     game.load($("match-text").value);
   } catch (error) {
-    $("save-note").textContent = `This text does not work: ${error.message}.`;
+    $("save-note").textContent = `Nothing was loaded, because the text does not work: ${error.message}.`;
     return;
   }
   $("save-dialog").close();
@@ -305,13 +318,20 @@ function loadMatch() {
 
 function listen() {
   $("felt").addEventListener("click", (event) => {
-    if (event.target.closest("#next")) {
-      if (now.phase === "over") return openNewMatch();
+    const button = event.target.closest("button");
+    if (!button) {
+      hurry();
+      if (peeking) peek();
+    } else if (event.detail === 2) {
+      // The second half of a double click is not meant for what has only just appeared there.
+    } else if (button.dataset.move) {
+      choose(+button.dataset.move);
+    } else if (button.id === "next" && now.phase === "over") {
+      openNewMatch();
+    } else if (button.id === "next") {
       game.deal();
-      return carryOn();
+      carryOn();
     }
-    const choice = event.target.closest("[data-move]:not(:disabled)");
-    if (choice) choose(+choice.dataset.move);
   });
   $("hint").addEventListener("click", () => {
     const choice = document.querySelector(`#felt [data-move="${game.botMove()}"]`);
@@ -330,6 +350,7 @@ function listen() {
   $("new-dialog").addEventListener("close", (event) => event.target.returnValue === "start" && startNewMatch());
   $("save").addEventListener("click", openSave);
   $("copy").addEventListener("click", copyMatch);
+  $("match-text").addEventListener("focus", () => $("match-text").select());
   $("load").addEventListener("click", loadMatch);
   $("settings").addEventListener("click", openSettings);
   $("settings-dialog").addEventListener("change", ({ target }) => {
@@ -339,10 +360,7 @@ function listen() {
     remember();
   });
   $("settings-dialog").addEventListener("close", carryOn);
-  $("scores").addEventListener("click", () => $("pad").classList.add("on"));
-  $("close-pad").addEventListener("click", () => $("pad").classList.remove("on"));
-  $("menu").addEventListener("click", () => openMenu(!$("nav").classList.contains("on")));
-  $("nav").addEventListener("click", () => openMenu(false));
+  $("nav").addEventListener("click", () => $("nav").hidePopover());
   addEventListener("keydown", () => (byKeyboard = true), true);
   addEventListener("pointerdown", () => (byKeyboard = false), true);
   new ResizeObserver(() => now && render()).observe($("felt"));

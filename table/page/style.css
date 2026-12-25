@@ -46,7 +46,7 @@ button.main:hover:not(:disabled) { background: #edc579; }
 header { display: flex; align-items: center; gap: 6px; padding: 7px 16px 0; font-size: 14px; }
 h1 { margin-inline-end: auto; font: 600 24px/1.2 var(--title); white-space: nowrap; }
 h1 span { margin-inline-start: 4px; color: var(--brass); }
-nav { display: flex; gap: 6px; }
+nav { all: unset; display: flex; gap: 6px; }
 
 main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; padding: 8px 16px 14px; }
 
@@ -145,8 +145,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 #seat-3 .says { left: 0; translate: none; }
 #seat-0 .says { top: auto; bottom: calc(100% + 8px); }
 
-/* The cards. They all lie in one layer and move by changing their place. */
-#cards { position: absolute; inset: 0; pointer-events: none; }
+/* The cards. They all lie in one layer and move by changing their place. The first are dealt from the middle. */
+#cards { --x: 36vw; --y: 40vh; --turn: 0deg; --scale: 0.4; position: absolute; inset: 0; pointer-events: none; }
 .card {
   position: absolute;
   left: 0;
@@ -178,7 +178,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
   box-shadow: 0 1px 3px #0008, inset 0 0 0 calc(var(--card) * 0.045) #fffefa;
 }
 .card.down svg { display: none; }
-.card.can { pointer-events: auto; cursor: pointer; }
+/* A card that is not allowed catches the click too, or it would go to the card below. */
+.card.can, .card.cannot { pointer-events: auto; }
+.card.can { cursor: pointer; }
 .card.can:hover > span, .card.can:focus-visible > span { translate: 0 calc(var(--card) * -0.14); }
 .card.can:focus-visible { outline: none; }
 .card.can:focus-visible > span { box-shadow: 0 0 0 3px var(--brass); }
@@ -188,7 +190,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 .card.twice::after {
   content: "×2";
   position: absolute;
-  right: -5%;
+  left: 32%;
   top: -7%;
   padding: 0 calc(var(--card) * 0.07);
   border-radius: 99px;
@@ -220,7 +222,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
   top: var(--middle);
   z-index: 90;
   width: max-content;
-  max-width: min(100% - var(--sides), 620px);
+  max-width: var(--panel);
   max-height: calc(100% - 20px);
   overflow: auto;
   translate: -50% -50%;
@@ -235,8 +237,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 #panel p { margin-top: 4px; }
 .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
 .buttons button { min-height: 44px; padding: 6px 18px; }
-.contracts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
+.contracts { display: flex; flex-wrap: wrap; gap: 8px; width: 570px; max-width: 100%; margin-top: 12px; }
 .contracts button {
+  flex: 1 1 calc((100% - 8px * (var(--columns) - 1)) / var(--columns) - 1px);
   display: grid;
   align-content: start;
   justify-items: center;
@@ -263,8 +266,14 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 /* The notebook. */
 #pad {
   --row: clamp(19px, calc((100vh - 128px) / 26), 25px);
+  display: block;
+  position: static;
   align-self: start;
+  width: auto;
+  height: auto;
   max-height: 100%;
+  margin: 0;
+  border: 0;
   overflow: auto;
   padding: 26px 10px 8px;
   border-radius: 5px;
@@ -336,14 +345,16 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
   #pad {
     position: fixed;
     inset: 8px 0 auto;
-    z-index: 100;
     width: min(360px, 100vw - 20px);
     max-height: calc(100% - 16px);
     margin: 0 auto;
     rotate: none;
-    box-shadow: 0 0 0 100vmax #0a0503a6, 0 12px 40px #000c;
+    box-shadow: 0 12px 40px #000c;
   }
-  #pad:not(.on) { display: none; }
+  #pad:not(:popover-open) { display: none; }
+  #pad::backdrop { background: #0a0503a6; }
+  /* A tap next to the sheet closes it, and must not play a card as well. */
+  main:has(#pad:popover-open) #felt { pointer-events: none; }
   #pad button { min-height: 44px; margin: 12px auto 4px; border-color: #23407f; background: #fff; font-family: var(--sans); }
 }
 
@@ -352,12 +363,10 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
   .phone { display: block; }
   header { padding: 6px 8px 0; font-size: 15px; }
   header button { min-height: 40px; padding: 4px 14px; }
-  nav:not(.on) { display: none; }
-  nav {
-    position: absolute;
-    top: 52px;
-    right: 8px;
-    z-index: 100;
+  nav:not(:popover-open) { display: none; }
+  nav:popover-open {
+    position: fixed;
+    inset: 52px 8px auto auto;
     display: grid;
     padding: 10px;
     border: 1px solid var(--brass);
@@ -375,9 +384,10 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
   .seat { width: 84px; padding: 3px 7px 4px; }
   .seat .total { font-size: 16px; }
   .seat .now { font-size: 13px; }
-  .contracts { grid-template-columns: repeat(2, 1fr); }
-  .contracts button { min-height: 72px; padding: 7px 6px; }
-  #panel { padding: 12px 12px 14px; }
+  .contracts { width: 340px; }
+  .contracts button { min-height: 72px; padding: 6px 4px 8px; }
+  #panel { padding: 10px 10px 12px; }
+  #panel h2 { font-size: 20px; }
   #status { font-size: 14px; }
   #bar { gap: 6px; }
 }

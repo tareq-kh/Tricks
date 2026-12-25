@@ -18,7 +18,7 @@
 
 <header>
   <h1>Trix <span lang="ar">تركس</span></h1>
-  <nav id="nav">
+  <nav id="nav" popover>
     <button id="new">New match</button>
     <button id="replay">Replay deal</button>
     <button id="last">Last trick</button>
@@ -26,8 +26,8 @@
     <button id="save">Save or load</button>
     <button id="settings">Settings</button>
   </nav>
-  <button id="scores" class="narrow">Scores</button>
-  <button id="menu" class="phone" aria-expanded="false" aria-controls="nav">Menu</button>
+  <button class="narrow" popovertarget="pad">Scores</button>
+  <button class="phone" popovertarget="nav">Menu</button>
 </header>
 
 <main>
@@ -39,7 +39,7 @@
       <svg id="center" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#star" x="-10" y="-10" width="20" height="20"/></svg>
       <div id="cards"></div>
       <div id="bar">
-        <button id="hint">Hint</button>
+        <button id="hint" title="What the rule-based player would do">Hint</button>
         <p id="status"></p>
         <button id="back">Take back</button>
       </div>
@@ -47,13 +47,13 @@
     </div>
   </section>
 
-  <aside id="pad" aria-label="Score sheet">
+  <aside id="pad" popover aria-label="Score sheet">
     <table>
       <thead></thead>
       <tbody></tbody>
       <tfoot></tfoot>
     </table>
-    <button id="close-pad" class="narrow">Back to the table</button>
+    <button class="narrow" popovertarget="pad" popovertargetaction="hide">Back to the table</button>
   </aside>
 </main>
 
@@ -63,7 +63,7 @@
     <fieldset>
       <legend>House rules</legend>
       <label><input type="checkbox" id="rule-doubling"> <span>K♥ and queens can be doubled</span></label>
-      <label><input type="checkbox" id="rule-redeal"> <span>New cards in Trix for a hand of 2s</span></label>
+      <label><input type="checkbox" id="rule-redeal"> <span>In Trix, all four 2s, or three and the last suit's 3, may demand new cards</span></label>
       <label><input type="checkbox" id="rule-own_double_pays_leader"> <span>Winning your own doubled card costs double and pays whoever led</span></label>
       <label><input type="checkbox" id="rule-free_heart_leads"> <span>Hearts may be led at any time in King of Hearts</span></label>
       <label><input type="checkbox" id="rule-forced_discard"> <span>If you cannot follow suit, you must throw a penalty card</span></label>
@@ -78,7 +78,7 @@
       </label>
     </fieldset>
     <label class="field"><span>Match number</span> <input id="seed" inputmode="numeric" autocomplete="off" placeholder="Random"></label>
-    <p class="note">The same number always deals the same cards.</p>
+    <p class="note">The same number always deals the same cards. This match is number <span id="seed-now"></span>.</p>
     <div class="buttons"><button id="start" value="start" class="main" autofocus>Start</button><button value="">Cancel</button></div>
   </form>
 </dialog>

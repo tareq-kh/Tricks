@@ -1,0 +1,188 @@
+// Plays whole matches on trix.html the way a person does, choosing at random, and prints what the
+// page showed as JSON. test_table.py runs this and checks everything against the engine.
+//
+//   node tests/play_by_mouse.js '[{"seed": 7, "rules": {"redeal": false}, "people": [0], "by": "mouse"}]'
+//
+// With "by": "bots" the rule-based players play the match among themselves, without showing it.
+
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const PAGE = `file://${path.resolve(__dirname, "../trix.html")}`;
+const SCREENS = {
+  mouse: { viewport: { width: 1200, height: 700 } },
+  keyboard: { viewport: { width: 720, height: 600 } },
+  finger: { viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true },
+};
+
+/** What the page shows once it waits for a person. Runs in the page, and reads what a person sees. */
+function look() {
+  const panel = document.querySelector("#panel:not([hidden])");
+  const elements = [...document.querySelectorAll(".card.can"), ...(panel?.querySelectorAll("button:enabled") ?? [])];
+  if (!elements.length) return null;
+
+  const number = (cell) => Number(cell.textContent.replace("−", "-"));
+  const row = (tr) => [tr.cells[0].firstChild.textContent.trim(), ...[...tr.cells].slice(1).map(number)];
+  const suit = (use) => "CDHS"[use.getAttribute("href").at(-1)];
+  const face = (card) => card.querySelector("text").textContent.replace("10", "T") + suit(card.querySelector("use"));
+  const words = (button) => button.querySelector("strong")?.textContent ?? button.textContent;
+  // Near the corner, which stays visible when another card covers the rest.
+  const corner = (element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [x + width * 0.12, y + height * 0.2];
+  };
+  const save = localStorage.getItem("trix-match");
+  const barred = document.querySelector(".card.cannot");
+  return {
+    save,
+    made: JSON.parse(save).moves.length,
+    title: panel?.querySelector("h2").textContent,
+    choices: elements.map((element) => (element.matches(".card") ? face : words)(element)),
+    corners: elements.map(corner),
+    covered: elements.filter((element) => !element.contains(document.elementFromPoint(...corner(element)))).length,
+    barred: barred && corner(barred),
+    hint: elements.findIndex((element) => element.matches(".hinted")),
+    result: [...(panel?.querySelectorAll("tbody tr") ?? [])].map(row),
+    sheet: [...document.querySelectorAll("#pad :is(tbody, tfoot) tr")].map(row),
+    plates: [...document.querySelectorAll(".seat .total")].map(number),
+  };
+}
+
+async function play(browser, { seed, rules, people, by }) {
+  const context = await browser.newContext(SCREENS[by]);
+  context.setDefaultTimeout(5000);
+  await context.addInitScript(`globalThis.look = ${look}`);
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  const check = (condition, message) => condition || problems.push(message);
+
+  let dice = seed;
+  const random = (below) => (dice = (dice * 48271) % 2147483647) % below;
+  const press = async (target) => {
+    if (by === "mouse") return target.click();
+    if (by === "finger") return target.tap();
+    for (let i = 0; i < 100 && !(await target.evaluate((element) => element === document.activeElement)); i++) {
+      await page.keyboard.press("Tab");
+    }
+    return page.keyboard.press("Enter");
+  };
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const command = async (name) => {
+    if (by === "finger") await press(button("Menu"));
+    await press(button(name));
+  };
+  /** Waits until the page wants something else from a person than `before`, in this match. */
+  const waiting = (before) => page.evaluate(([seed, save, title]) => new Promise((done, fail) => {
+    const check = () => {
+      const now = look();
+      if (now?.save.startsWith(`{"seed":${seed},`) && (now.save !== save || now.title !== title)) done(now);
+      else setTimeout(check, 1);
+    };
+    check();
+    setTimeout(() => fail(new Error("nothing happens any more")), 5000);
+  }), [seed, before?.save, before?.title]);
+
+  let last = [0, 0];
+  const choose = async ({ choices, corners }) => {
+    let choice = random(choices.length);
+    if (by === "finger") {
+      // Two quick taps on one spot count as a double tap, which plays only once.
+      const isFar = ([x, y]) => Math.hypot(x - last[0], y - last[1]) > 60;
+      const far = [...choices.keys()].filter((i) => isFar(corners[i]));
+      if (far.length) choice = far[random(far.length)];
+      else await page.waitForTimeout(400);
+      last = corners[choice];
+      await page.touchscreen.tap(...last);
+    } else if (by === "mouse") {
+      await page.mouse.click(...corners[choice]);
+    } else {
+      await press(page.locator(".card.can, #panel button:enabled").nth(choice));
+    }
+  };
+
+  await page.goto(PAGE);
+  await command("Settings");
+  await page.getByLabel("At once").check();
+  for (const seat of [0, 1, 2, 3]) await page.locator(`[name=person][value="${seat}"]`).setChecked(people.includes(seat));
+  await press(button("Done"));
+  await command("New match");
+  for (const [rule, value] of Object.entries(rules)) {
+    if (rule === "contract_order") await page.locator("#rule-order").selectOption(value.join(","));
+    else await page.locator(`#rule-${rule}`).setChecked(value);
+  }
+  await page.locator("#seed").fill(String(seed));
+  await press(button("Start"));
+
+  const [turns, deals] = [[], []];
+  let now = await waiting();
+  while (now.choices[0] !== "New match") {
+    if (now.choices[0] === "Next deal") {
+      deals.push([now.title, now.result]);
+      const before = now;
+      if (deals.length === 3) await page.reload();
+      else await press(button("Next deal"));
+      now = await waiting(before);
+      check(String(now.sheet) === String(before.sheet), "the score sheet changed between two deals");
+      continue;
+    }
+    check(!now.covered, "something that can be chosen lies under something else");
+    if (random(8) === 0) {
+      await press(button("Hint"));
+      now.hint = (await page.evaluate(look)).hint;
+    }
+    if (now.barred && by === "mouse" && random(8) === 0) {
+      await page.mouse.click(...now.barred);
+      check((await page.evaluate(look)).save === now.save, "a card that is not allowed was played");
+    }
+    turns.push(now);
+    await choose(now);
+    let next = await waiting(now);
+    if (now.choices.length > 1 && random(8) === 0) {
+      await press(button("Take back"));
+      const back = await waiting(next);
+      check(back.save === now.save, "taking a move back led somewhere else");
+      await choose(back);
+      next = await waiting(back);
+    }
+    now = next;
+  }
+  const end = now;
+
+  await command("Save or load");
+  const save = await page.locator("#match-text").inputValue();
+  const other = await context.newPage();
+  await other.goto(PAGE);
+  await other.evaluate(() => document.getElementById("save").click());
+  await other.locator("#match-text").fill(save);
+  await other.locator("#load").click();
+  const loaded = await (await other.waitForFunction(() => look())).jsonValue();
+  check(String(loaded.sheet) === String(end.sheet), "a loaded match has another score sheet");
+
+  await context.close();
+  return { save, turns, deals, end, problems };
+}
+
+async function playAmongBots(browser, { seed, rules }) {
+  const page = await browser.newPage();
+  await page.goto(PAGE);
+  const save = await page.evaluate(async ([seed, rules]) => {
+    await game.open();
+    game.start(seed, { ...USUAL_RULES, ...rules });
+    while (game.look().phase !== "over") {
+      game.play(game.botMove());
+      game.deal();
+    }
+    return game.save();
+  }, [seed, rules]);
+  await page.close();
+  return { save };
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const playOne = (match) => (match.by === "bots" ? playAmongBots : play)(browser, match);
+  const matches = await Promise.all(JSON.parse(process.argv[2]).map(playOne));
+  await browser.close();
+  console.log(JSON.stringify(matches));
+})();
