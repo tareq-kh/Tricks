@@ -1,0 +1,6 @@
+[package]
+name = "trix-engine"
+version = "0.1.0"
+edition = "2024"
+description = "The rules of Trix, the four-player card game"
+publish = false
