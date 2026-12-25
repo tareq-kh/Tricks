@@ -33,8 +33,9 @@ MATCHES = [
 
 
 def test_the_page_is_built_from_its_latest_parts():
-    page = Path("trix.html").read_text()
-    for part in Path("table/page").iterdir():
+    root = Path(__file__).parents[1]
+    page = (root / "trix.html").read_text()
+    for part in (root / "table/page").iterdir():
         assert part.name == "index.html" or part.read_text().strip() in page, f"run table/build.py: {part.name} changed"
 
 

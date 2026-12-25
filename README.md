@@ -85,7 +85,7 @@ Both versions must always agree. They are compared after every move on the same 
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
-| `tests` | Tests for the package, and the comparison of both engines |
+| `tests` | Tests for the package and the table, and the comparison of both engines |
 
 ## Run the tests
 
