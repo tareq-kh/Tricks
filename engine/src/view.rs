@@ -1,4 +1,4 @@
-use crate::cards::{Card, Cards};
+use crate::cards::{Card, Cards, bit};
 use crate::rules::{Contract, Rules};
 use crate::state::{Phase, State};
 
@@ -16,6 +16,7 @@ pub struct View {
     /// The card this player may double now.
     pub asked: Option<Card>,
     pub deal: u8,
+    pub redeals: u32,
     pub owner: usize,
     pub used: u8,
     pub contract: Option<Contract>,
@@ -29,12 +30,15 @@ pub struct View {
     pub trick: Vec<(usize, Card)>,
     pub captured: [Cards; 4],
     pub doubled: [Cards; 4],
-    /// The cards each player could still hold.
+    /// Cards that everyone knows a seat does not hold, because of what happened at the table.
+    pub excluded: [Cards; 4],
+    /// The cards each player could still hold, as far as this one can tell.
     pub could_hold: [Cards; 4],
 }
 
 impl View {
-    pub(crate) fn new(state: &State, seat: usize, plays: &[(usize, Card)]) -> View {
+    /// What this seat may know, when these cards have been played in this deal.
+    pub fn new(state: &State, seat: usize, plays: &[(usize, Card)]) -> View {
         let secret = matches!(state.phase, Phase::Redeal | Phase::Double) && state.to_move != seat;
         let (phase, to_move) = match state.contract {
             Some(Contract::Trix) if secret => (Phase::Layout, state.owner),
@@ -49,6 +53,7 @@ impl View {
             to_move,
             asked: state.asked().filter(|_| !secret),
             deal: state.deal,
+            redeals: state.redeals,
             owner: state.owner,
             used: state.used,
             contract: state.contract,
@@ -60,8 +65,54 @@ impl View {
             trick: trick.map(|(i, &card)| ((state.leader + i) % 4, card)).collect(),
             captured: state.captured,
             doubled: state.doubled,
+            excluded: state.excluded,
             could_hold: state.could_hold(seat),
         }
+    }
+
+    /// The cards the other players hold.
+    pub fn unseen(&self) -> Cards {
+        let others = (0..4).filter(|&seat| seat != self.seat);
+        others.fold(0, |all, seat| all | self.could_hold[seat])
+    }
+
+    /// The whole game, if these are the hands. They have to fit `could_hold`.
+    pub fn state(&self, hands: [Cards; 4]) -> State {
+        let mut trick = [0; 4];
+        trick.iter_mut().zip(&self.trick).for_each(|(place, &(_, card))| *place = card);
+        State {
+            rules: self.rules,
+            phase: self.phase,
+            to_move: self.to_move,
+            deal: self.deal,
+            redeals: self.redeals,
+            owner: self.owner,
+            used: self.used,
+            scores: self.scores,
+            contract: self.contract,
+            hands,
+            points: self.points,
+            excluded: self.excluded,
+            doubled: self.doubled,
+            captured: self.captured,
+            undecided: self.undecided(hands),
+            leader: self.trick.first().map_or(self.to_move, |&(leader, _)| leader),
+            trick,
+            trick_len: self.trick.len(),
+            out: hands.iter().filter(|&&hand| hand == 0).count(),
+        }
+    }
+
+    /// The cards still to be asked about, if these are the hands: this player's own from `asked`
+    /// on, and those of the players who are asked later.
+    fn undecided(&self, hands: [Cards; 4]) -> Cards {
+        let (Some(card), Some(contract)) = (self.asked, self.contract) else {
+            return 0;
+        };
+        let turn = |seat: usize| (seat + 4 - self.owner) % 4;
+        let later = (0..4).filter(|&seat| turn(seat) > turn(self.seat));
+        let own = hands[self.seat] & !(bit(card) - 1);
+        later.fold(own, |all, seat| all | hands[seat]) & contract.doubling_cards()
     }
 }
 
@@ -71,23 +122,24 @@ impl State {
     /// This is exact: a card is listed for a player if and only if some split of the unseen cards
     /// puts it there and fits everything that has happened in this deal.
     pub fn could_hold(&self, seat: usize) -> [Cards; 4] {
-        let unseen: Cards = (0..4).filter(|&s| s != seat).map(|s| self.hands[s]).sum();
-        let allowed = |s: usize| if s == seat { 0 } else { unseen & !self.excluded[s] };
-        let mut could: [Cards; 4] = std::array::from_fn(allowed);
+        let others = [1, 2, 3].map(|i| (seat + i) % 4);
+        let unseen: Cards = others.iter().map(|&other| self.hands[other]).sum();
+        let allowed = self.excluded.map(|excluded| unseen & !excluded);
+        let mut could = allowed;
         could[seat] = self.hands[seat];
 
-        // Count: when a group of players has room for exactly the cards that nobody outside the
-        // group could hold, those cards fill their hands and they hold nothing else.
-        for group in 1..16u32 {
-            let inside = |s: &usize| group >> s & 1 == 1;
-            if inside(&seat) {
-                continue;
+        for i in 0..3 {
+            let [one, two, three] = [0, 1, 2].map(|j| others[(i + j) % 3]);
+            let room = self.hands[one].count_ones();
+            // Someone who is allowed only as many cards as they hold has all of them.
+            if allowed[one].count_ones() == room {
+                could[two] &= !allowed[one];
+                could[three] &= !allowed[one];
             }
-            let room: u32 = (0..4).filter(inside).map(|s| self.hands[s].count_ones()).sum();
-            let elsewhere = (0..4).filter(|s| !inside(s)).fold(0, |all, s| all | allowed(s));
-            let only_here = unseen & !elsewhere;
+            // Someone whose hand is full of cards that nobody else is allowed has no others.
+            let only_here = unseen & !(allowed[two] | allowed[three]);
             if only_here.count_ones() == room {
-                (0..4).filter(inside).for_each(|s| could[s] &= only_here);
+                could[one] &= only_here;
             }
         }
         could

@@ -13,11 +13,14 @@ pub fn shuffle(seed: u64, deal: u8, redeals: u32) -> [Cards; 4] {
     std::array::from_fn(|seat| deck[13 * seat..][..13].iter().map(|&card| bit(card)).sum())
 }
 
-/// xoshiro256++, started from its inputs with SplitMix64 as its authors recommend.
-struct Random([u64; 4]);
+/// Random numbers that are always the same for the same start.
+///
+/// This is xoshiro256++, started from its inputs with SplitMix64 as its authors recommend.
+#[derive(Clone, Debug)]
+pub struct Random([u64; 4]);
 
 impl Random {
-    fn new(inputs: [u64; 3]) -> Self {
+    pub fn new(inputs: [u64; 3]) -> Self {
         let mut mixer = 0;
         for input in inputs {
             mixer = split_mix(&mut (mixer ^ input));
@@ -38,8 +41,13 @@ impl Random {
         result
     }
 
+    /// A number from 0 up to 1.
+    pub fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
     /// A number below `n`, every one equally likely (Lemire's method).
-    fn below(&mut self, n: u64) -> u64 {
+    pub fn below(&mut self, n: u64) -> u64 {
         loop {
             let wide = u128::from(self.next()) * u128::from(n);
             if wide as u64 >= n.wrapping_neg() % n {

@@ -74,6 +74,7 @@ def test_a_view_shows_your_own_cards_only():
         view = match.view(seat)
         others = {card for s in range(4) if s != seat for card in match.hands[s]}
         assert view.hand == view.could_hold[seat] == match.hands[seat]
+        assert (Move["7H"] in view.excluded[seat]) == (seat != view.owner)
         assert (view.phase, view.asked is not None) == (
             ("double", True) if seat == match.to_move else ("tricks", False)
         )
@@ -93,6 +94,28 @@ def test_the_rule_based_player_beats_random_ones():
     assert total / 40 > 500
     with pytest.raises(ValueError):
         match.bot_move()
+
+
+def test_the_search_bot_thinks_the_same_way_every_time():
+    match = trix.Match(seed=9)
+    while not match.over:
+        points = match.expected_points(deals=5)
+        assert points == match.expected_points(deals=5) and sorted(points) == list(match.legal())
+        move = match.bot_move(deals=5)
+        assert move == match.bot_move(deals=5) and move in match.legal()
+        match.play(match.bot_move())
+    with pytest.raises(ValueError):
+        match.expected_points()
+
+
+def test_the_search_bot_beats_the_rule_based_player():
+    total = 0
+    for seed in range(16):
+        match, bot = trix.Match(seed), seed % 4
+        while not match.over:
+            match.play(match.bot_move(deals=30 if match.to_move == bot else 0))
+        total += match.scores[bot]
+    assert total / 16 > 100
 
 
 def test_house_rules_are_checked():

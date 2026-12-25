@@ -1,7 +1,7 @@
 // Plays whole matches on trix.html the way a person does, choosing at random, and prints what the
 // page showed as JSON. test_table.py runs this and checks everything against the engine.
 //
-//   node tests/play_by_mouse.js '[{"seed": 7, "rules": {"redeal": false}, "people": [0], "by": "mouse"}]'
+//   node tests/play_by_mouse.js '[{"seed": 7, "rules": {"redeal": false}, "players": ["person", "simple", "search", "simple"], "by": "mouse"}]'
 //
 // With "by": "bots" the rule-based players play the match among themselves, without showing it.
 
@@ -42,13 +42,14 @@ function look() {
     covered: elements.filter((element) => !element.contains(document.elementFromPoint(...corner(element)))).length,
     barred: barred && corner(barred),
     hint: elements.findIndex((element) => element.matches(".hinted")),
+    expected: elements.map((element) => element.dataset.expected?.replace("−", "-") ?? null),
     result: [...(panel?.querySelectorAll("tbody tr") ?? [])].map(row),
     sheet: [...document.querySelectorAll("#pad :is(tbody, tfoot) tr")].map(row),
     plates: [...document.querySelectorAll(".seat .total")].map(number),
   };
 }
 
-async function play(browser, { seed, rules, people, by }) {
+async function play(browser, { seed, rules, players, by }) {
   const context = await browser.newContext(SCREENS[by]);
   context.setDefaultTimeout(5000);
   await context.addInitScript(`globalThis.look = ${look}`);
@@ -104,7 +105,7 @@ async function play(browser, { seed, rules, people, by }) {
   await page.goto(PAGE);
   await command("Settings");
   await page.getByLabel("At once").check();
-  for (const seat of [0, 1, 2, 3]) await page.locator(`[name=person][value="${seat}"]`).setChecked(people.includes(seat));
+  for (const [seat, kind] of players.entries()) await page.locator(`#player-${seat}`).selectOption(kind);
   await press(button("Done"));
   await command("New match");
   for (const [rule, value] of Object.entries(rules)) {
@@ -129,7 +130,7 @@ async function play(browser, { seed, rules, people, by }) {
     check(!now.covered, "something that can be chosen lies under something else");
     if (random(8) === 0) {
       await press(button("Hint"));
-      now.hint = (await page.evaluate(look)).hint;
+      now = await (await page.waitForFunction(() => look().hint >= 0 && look())).jsonValue();
     }
     if (now.barred && by === "mouse" && random(8) === 0) {
       await page.mouse.click(...now.barred);
@@ -174,7 +175,7 @@ async function playAmongBots(browser, { seed, rules }) {
     await game.open();
     game.start(seed, { ...USUAL_RULES, ...rules });
     while (game.look().phase !== "over") {
-      game.play(game.botMove());
+      game.play(game.simpleMove());
       game.deal();
     }
     return game.save();

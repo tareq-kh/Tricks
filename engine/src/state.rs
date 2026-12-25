@@ -104,10 +104,10 @@ pub struct State {
     pub undecided: Cards,
     /// Who led the current trick.
     pub leader: usize,
-    trick: [Card; 4],
-    trick_len: usize,
+    pub(crate) trick: [Card; 4],
+    pub(crate) trick_len: usize,
     /// How many players have run out of cards in Trix.
-    out: usize,
+    pub(crate) out: usize,
 }
 
 impl State {

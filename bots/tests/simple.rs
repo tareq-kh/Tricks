@@ -1,6 +1,6 @@
 //! What the rule-based player does when the right move is clear, and how strong it is.
 
-use trix_bots::choose;
+use trix_bots::simple::choose;
 use trix_engine::cards::{self, Cards, DECK, bit};
 use trix_engine::moves;
 use trix_engine::{Contract, Match, Phase, Rules};

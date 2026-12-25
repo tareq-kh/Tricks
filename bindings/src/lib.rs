@@ -4,9 +4,10 @@ use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use trix_bots::search::{self, Search};
 use trix_engine::cards::Cards;
 use trix_engine::moves;
-use trix_engine::{self as engine, Contract, Error, Phase, State, shuffle};
+use trix_engine::{self as engine, Contract, Error, Phase, State, View, shuffle};
 
 fn refuse(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -123,13 +124,20 @@ impl Match {
         self.0.results.iter().map(line).collect()
     }
 
-    /// What the rule-based player would do for the seat to move.
-    fn bot_move(&self) -> PyResult<u8> {
-        let state = &self.0.state;
-        if state.phase == Phase::Over {
-            return Err(PyValueError::new_err("the match is over"));
-        }
-        Ok(trix_bots::choose(&self.0.view(state.to_move), state.legal()))
+    /// What the search bot would do for the seat to move. With 0 deals, it is the rule-based one.
+    fn bot_move(&self, py: Python, deals: u32) -> PyResult<u8> {
+        let (view, legal) = self.turn()?;
+        Ok(py.detach(|| search::choose(&view, legal, deals)))
+    }
+
+    /// The points that the search bot expects from every legal move.
+    fn expected_points(&self, py: Python, deals: u32) -> PyResult<Vec<(u8, f64)>> {
+        let (view, legal) = self.turn()?;
+        Ok(py.detach(|| {
+            let mut search = Search::new(&view, legal);
+            search.think(deals);
+            search.points().collect()
+        }))
     }
 
     fn view<'py>(&self, py: Python<'py>, seat: usize) -> PyResult<Bound<'py, PyDict>> {
@@ -144,6 +152,7 @@ impl Match {
         dict.set_item("to_move", view.to_move)?;
         dict.set_item("asked", view.asked)?;
         dict.set_item("deal", view.deal)?;
+        dict.set_item("redeals", view.redeals)?;
         dict.set_item("owner", view.owner)?;
         dict.set_item("contract", view.contract.map(Contract::name))?;
         dict.set_item("contracts_left", left.map(Contract::name).collect::<Vec<_>>())?;
@@ -155,8 +164,20 @@ impl Match {
         dict.set_item("trick", view.trick)?;
         dict.set_item("captured", view.captured)?;
         dict.set_item("doubled", view.doubled)?;
+        dict.set_item("excluded", view.excluded)?;
         dict.set_item("could_hold", view.could_hold)?;
         Ok(dict)
+    }
+}
+
+impl Match {
+    /// What the seat to move may know, and what it may do.
+    fn turn(&self) -> PyResult<(View, u64)> {
+        let state = &self.0.state;
+        if state.phase == Phase::Over {
+            return Err(PyValueError::new_err("the match is over"));
+        }
+        Ok((self.0.view(state.to_move), state.legal()))
     }
 }
 

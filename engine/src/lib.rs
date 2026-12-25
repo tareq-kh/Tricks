@@ -14,7 +14,7 @@ mod rules;
 mod state;
 mod view;
 
-pub use dealer::shuffle;
+pub use dealer::{Random, shuffle};
 pub use game::{DealResult, Match};
 pub use rules::{Contract, Rules};
 pub use state::{DEALS, Error, Phase, State};

@@ -201,6 +201,28 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
   font: 700 calc(var(--card) * 0.23) / 1.5 var(--sans);
 }
 
+/* After a hint, every choice carries the points that the search bot expects from it. */
+.card[data-expected]::before, :not(.card)[data-expected]::after {
+  content: attr(data-expected);
+  padding: 0 0.5em;
+  border-radius: 99px;
+  background: #2a170f;
+  color: var(--ivory);
+  font: 600 14px/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.card[data-expected]::before {
+  position: absolute;
+  z-index: 1;
+  left: 36%; /* the middle of what the next card leaves free */
+  top: 45%;
+  translate: -50% 0;
+  font-size: clamp(13px, var(--card) * 0.19, 20px);
+}
+.card.hinted::before, .hinted:not(.card)::after { background: var(--brass); color: #2a170f; }
+.contracts [data-expected]::after { margin-top: auto; }
+.buttons [data-expected]::after { margin-inline-start: 8px; }
+
 /* The line above your hand. */
 #bar {
   position: absolute;
@@ -242,9 +264,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 .contracts { display: flex; flex-wrap: wrap; gap: 8px; width: 570px; max-width: 100%; margin-top: 12px; }
 .contracts button {
   flex: 1 1 calc((100% - 8px * (var(--columns) - 1)) / var(--columns) - 1px);
-  display: grid;
-  align-content: start;
-  justify-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 2px;
   min-height: 96px;
   padding: 10px 6px;

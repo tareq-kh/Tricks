@@ -1,10 +1,12 @@
 //! The game behind the page: one match, played with numbers and read back as JSON.
 //!
 //! The page deals by hand, so a finished deal stays on the table until the next one starts.
-//! Everything is visible here. The page decides what to show, and the bot sees only its view.
+//! Everything is visible here. The page decides what to show, and the bots see only their view.
 
 use std::cell::RefCell;
 
+use trix_bots::search::Search;
+use trix_bots::simple;
 use trix_engine::cards::{Card, Cards, bit, each};
 use trix_engine::moves::{self, Move};
 use trix_engine::{Contract, DealResult, Match, Rules, shuffle};
@@ -14,6 +16,8 @@ struct Table {
     game: Match,
     /// For every move: who made it, in which deal, and out of how many legal ones.
     turns: Vec<[u32; 3]>,
+    /// What the search bot found out about this turn, if it has started to think.
+    search: Option<Search>,
     /// What `look` wrote last.
     text: String,
 }
@@ -44,8 +48,8 @@ pub extern "C" fn start(seed: u64, switches: u32, order: u32) {
         redeal: on(5),
         stop_early: on(6),
     };
-    let table = Table { seed, game: Match::new(None, rules), turns: vec![], text: String::new() };
-    TABLE.set(Some(table));
+    let game = Match::new(None, rules);
+    TABLE.set(Some(Table { seed, game, turns: vec![], search: None, text: String::new() }));
 }
 
 /// Deals the next cards. Says no if the match is not waiting for them.
@@ -67,6 +71,7 @@ pub extern "C" fn play(mv: Move) -> bool {
         let legal = table.game.play(mv).is_ok();
         if legal {
             table.turns.push(turn);
+            table.search = None;
         }
         legal
     })
@@ -74,10 +79,32 @@ pub extern "C" fn play(mv: Move) -> bool {
 
 /// What the rule-based player would do for the seat to move. Someone has to be to move.
 #[unsafe(no_mangle)]
-pub extern "C" fn bot_move() -> Move {
+pub extern "C" fn simple_move() -> Move {
     with(|table| {
         let state = &table.game.state;
-        trix_bots::choose(&table.game.view(state.to_move), state.legal())
+        simple::choose(&table.game.view(state.to_move), state.legal())
+    })
+}
+
+/// Lets the search bot play out this many more deals for the seat to move, and returns what it
+/// would do by now.
+#[unsafe(no_mangle)]
+pub extern "C" fn think(deals: u32) -> Move {
+    with(|table| {
+        let state = &table.game.state;
+        let begin = || Search::new(&table.game.view(state.to_move), state.legal());
+        let search = table.search.get_or_insert_with(begin);
+        search.think(deals);
+        search.best()
+    })
+}
+
+/// The points that the search bot expects from a legal move. `think` comes first.
+#[unsafe(no_mangle)]
+pub extern "C" fn expected(mv: Move) -> f64 {
+    with(|table| {
+        let mut points = table.search.iter().flat_map(Search::points);
+        points.find(|&(other, _)| other == mv).map_or(f64::NAN, |(_, points)| points)
     })
 }
 

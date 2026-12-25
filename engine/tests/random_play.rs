@@ -2,7 +2,7 @@
 
 use trix_engine::cards::{Cards, DECK, each};
 use trix_engine::moves::{self, CHOOSE, Move, PASS};
-use trix_engine::{Contract, Match, Phase, Rules, shuffle};
+use trix_engine::{Contract, Match, Phase, Rules, View, shuffle};
 
 /// A small random number generator, enough to pick moves.
 struct Random(u64);
@@ -91,6 +91,33 @@ fn whole_matches_keep_every_promise() {
             let mut again = Match::new(Some(seed), rules);
             game.moves.iter().for_each(|&mv| again.play(mv).unwrap());
             assert_eq!(again, game);
+        }
+    }
+}
+
+#[test]
+fn a_view_and_the_hands_rebuild_the_game() {
+    let mut random = Random(5);
+    for rules in house_rules() {
+        for seed in 0..100 {
+            let mut game = Match::new(Some(seed), rules);
+            while game.state.phase != Phase::Over {
+                if random.below(8) == 0 {
+                    let mut real = game.state;
+                    let mut rebuilt = game.view(real.to_move).state(real.hands);
+                    // Both go on in the same way until the deal is over or thrown in.
+                    while !matches!(real.phase, Phase::Deal | Phase::Over) {
+                        let mv = random.pick(real.legal());
+                        real.play(mv).unwrap();
+                        rebuilt.play(mv).unwrap();
+                        for seat in 0..4 {
+                            assert_eq!(View::new(&rebuilt, seat, &[]), View::new(&real, seat, &[]));
+                        }
+                        assert_eq!(rebuilt.legal(), real.legal());
+                    }
+                }
+                game.play(random.pick(game.state.legal())).unwrap();
+            }
         }
     }
 }

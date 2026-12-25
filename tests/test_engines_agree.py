@@ -96,6 +96,7 @@ def as_view(view: dict) -> trix.View:
         to_move=view["to_move"],
         asked=None if asked < 0 else trix.Move(asked),
         deal=view["deal"],
+        redeals=view["redeals"],
         owner=view["owner"],
         contract=None if contract < 0 else trix.CONTRACTS[contract],
         contracts_left=tuple(c for c, used in zip(trix.CONTRACTS, view["used"]) if not used),
@@ -107,6 +108,7 @@ def as_view(view: dict) -> trix.View:
         trick=tuple(plays[n_played - n_played % 4 :]) if phase == "tricks" else (),
         captured=tuple(chosen(view["won_by"] == seat) for seat in range(4)),
         doubled=tuple(chosen(doubled_by == seat) for seat in range(4)),
+        excluded=tuple(chosen(which) for which in view["excluded"]),
         could_hold=tuple(chosen(which) for which in view["could_hold"]),
     )
 

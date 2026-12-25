@@ -9,17 +9,21 @@ const SPEEDS = {
   instant: [0, 0, 0],
 };
 
-const options = { speed: "normal", people: [true, false, false, false], openHands: false };
+// How many deals the search bot plays out before it moves.
+const DEALS = 500;
+
+const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false };
 let now; // the match, as the engine describes it
 let run = 0; // goes up whenever the match takes another course, which stops whatever was going on
 let settling = false; // whether the last move is still being shown
 let peeking = false; // whether the last trick is being shown again
+let advice = null; // what the search bot says about this turn, once you have asked for a hint
 let question = ""; // what the panel says
 let shownDeal = -1; // the deal whose cards were dealt on the screen
 let byKeyboard = false; // whether the last thing pressed was a key
 let hurry = () => {}; // ends the pause that is going on
 
-const isPerson = (seat) => options.people[seat];
+const isPerson = (seat) => options.players[seat] === "person";
 const isOver = () => now.phase === "deal" || now.phase === "over";
 const isSecret = () => now.phase === "double" || now.phase === "redeal";
 const isPlaying = () => now.phase === "tricks" || now.phase === "layout";
@@ -45,6 +49,7 @@ function render() {
   });
   if (now.phase === "choose") shownDeal = now.deal;
   ask(settling || peeking ? "" : openQuestion());
+  showAdvice(advice);
   $("status").textContent = statusText();
   $("hint").disabled = !waits || peeking;
   $("back").disabled = lastChoice() < 0;
@@ -63,6 +68,7 @@ function statusText() {
   if (settling || isOver() || isSecret()) return "";
   if (!isPerson(seat)) return `${SEATS[seat]} to ${now.phase === "choose" ? "pick a contract" : "play"}`;
   const who = seat === 0 ? "" : `${SEATS[seat]}: `;
+  if (advice && isPlaying()) return who + meaning();
   if (now.phase === "layout") return who + (mustPass() ? "Nothing fits, so you pass." : "Lay a card.");
   if (now.phase !== "tricks") return "";
   const inTrick = now.plays.length % 4;
@@ -77,10 +83,16 @@ function statusText() {
   return `${who}No ${SUIT_NAMES[led]}: ${free ? "any card" : "a penalty card"}.`;
 }
 
+/** What the numbers of a hint are. Every contract comes sooner or later, so there only the difference counts. */
+const meaning = () => (now.phase === "choose" || now.phase === "redeal"
+  ? "Points compared with the average player"
+  : "Points you can expect from this deal");
+
 /** Lets the others play until a person has to decide or a deal is over. */
 async function carryOn() {
   const mine = ++run;
   settling = peeking = false;
+  advice = null;
   now = game.look();
   for (;;) {
     render();
@@ -91,16 +103,33 @@ async function carryOn() {
       return;
     }
     // No pause while someone is asked in secret, or the pause would give it away.
-    if (!isSecret()) await pause(SPEEDS[options.speed][0]);
+    const [move] = await Promise.all([decide(mine), isSecret() || pause(SPEEDS[options.speed][0])]);
     if (mine !== run) return;
-    await make(mustPass() ? PASS : game.botMove(), mine);
+    await make(move, mine);
     if (mine !== run) return;
   }
+}
+
+/** What the computer does for the seat to move. Both bots answer secret questions by the same rules. */
+async function decide(mine) {
+  if (now.legal.length === 1) return now.legal[0];
+  return isSecret() || options.players[now.to_move] === "simple" ? game.simpleMove() : think(mine);
+}
+
+/** What the search bot would do. It thinks in short steps, so that the page stays awake. */
+async function think(mine) {
+  let best;
+  for (let deals = 0; deals < DEALS && mine === run;) {
+    for (const end = performance.now() + 12; deals < DEALS && performance.now() < end; deals += 10) best = game.think(10);
+    await new Promise((done) => setTimeout(done));
+  }
+  return best;
 }
 
 /** Makes a move and gives everyone time to see it. */
 async function make(move, mine) {
   const { to_move: seat, phase } = now;
+  advice = null;
   game.play(move);
   now = game.look();
   remember();
@@ -140,7 +169,7 @@ function tell(seat, move, phase) {
   bubble.timer = setTimeout(() => bubble.classList.remove("on"), Math.max(SPEEDS[options.speed][1], 500));
 }
 
-/** Shows this in the panel, or closes it. A panel that stays the same keeps its focus and its hint. */
+/** Shows this in the panel, or closes it. A panel that stays the same keeps its focus. */
 function ask(html) {
   $("panel").hidden = !html;
   if (html === question) return;
@@ -154,8 +183,9 @@ function openQuestion() {
   if (isOver()) return outcome();
   if (isPlaying() || !isPerson(now.to_move)) return "";
   const who = now.to_move === 0 ? "" : `${SEATS[now.to_move]}: `;
+  const note = advice ? `<p class="note">${meaning()}</p>` : "";
   if (now.phase === "choose") {
-    return `<h2>${who}${now.used.length ? "Pick your next contract" : "Your kingdom. Pick a contract"}</h2>
+    return `<h2>${who}${now.used.length ? "Pick your next contract" : "Your kingdom. Pick a contract"}</h2>${note}
       <div class="contracts">${CONTRACTS.map((contract, i) => `
         <button data-move="${CHOOSE + i}" ${now.legal.includes(CHOOSE + i) ? "" : "disabled"}>
           <b lang="ar">${NAMES[contract].arabic}</b><strong>${NAMES[contract].full}</strong><small>${priceOf(contract, game.rules)}</small>
@@ -164,7 +194,7 @@ function openQuestion() {
   if (now.phase === "redeal") {
     return `<h2>${who}Demand new cards?</h2>
       <p>You hold the lowest cards, so you may throw this deal in. The owner then picks a contract again.</p>
-      <p>If you keep this hand, nobody learns anything.</p>
+      <p>If you keep this hand, nobody learns anything.</p>${note}
       <div class="buttons"><button class="main" data-move="${REDEAL}">New cards</button><button data-move="${PASS}">Keep this hand</button></div>`;
   }
   const price = now.asked === 46 ? 75 : 25;
@@ -172,7 +202,7 @@ function openQuestion() {
     <p>Everyone sees that you hold it. Whoever takes it loses ${2 * price}, and you win ${price}.</p>
     <p>${game.rules.own_double_pays_leader
       ? `If you win it yourself after someone else led, you lose ${2 * price} and they win ${price}.`
-      : `If you win it yourself, you lose ${price}, as usual.`}</p>
+      : `If you win it yourself, you lose ${price}, as usual.`}</p>${note}
     <div class="buttons"><button class="main" data-move="${DOUBLE[now.asked]}">Double it</button><button data-move="${PASS}">Keep quiet</button></div>`;
 }
 
@@ -209,6 +239,18 @@ async function choose(move) {
   const mine = ++run;
   await make(move, mine);
   if (mine === run) carryOn();
+}
+
+/** Asks the search bot about this turn. */
+async function giveHint() {
+  const mine = run;
+  $("hint").disabled = true;
+  const best = await think(mine);
+  if (mine !== run) return;
+  const points = now.legal.map((move) => [move, signed(Math.round(game.expected(move)))]);
+  advice = { best, points: Object.fromEntries(points) };
+  render();
+  document.querySelector(`#felt [data-move="${best}"]`).focus({ preventScroll: true });
 }
 
 /** The last move where a person had a real choice, or -1. */
@@ -286,7 +328,7 @@ function startNewMatch() {
 
 function openSettings() {
   for (const input of document.querySelectorAll("[name=speed]")) input.checked = input.value === options.speed;
-  for (const input of document.querySelectorAll("[name=person]")) input.checked = options.people[+input.value];
+  SEATS.forEach((_, seat) => ($(`player-${seat}`).value = options.players[seat]));
   $("settings-dialog").showModal();
 }
 
@@ -337,11 +379,7 @@ function listen() {
       carryOn();
     }
   });
-  $("hint").addEventListener("click", () => {
-    const choice = document.querySelector(`#felt [data-move="${game.botMove()}"]`);
-    choice.classList.add("hinted");
-    choice.focus({ preventScroll: true });
-  });
+  $("hint").addEventListener("click", giveHint);
   $("back").addEventListener("click", () => goBack(lastChoice()));
   $("replay").addEventListener("click", replayDeal);
   $("last").addEventListener("click", peek);
@@ -359,7 +397,7 @@ function listen() {
   $("settings").addEventListener("click", openSettings);
   $("settings-dialog").addEventListener("change", ({ target }) => {
     if (target.name === "speed") options.speed = target.value;
-    if (target.name === "person") options.people[+target.value] = target.checked;
+    options.players = SEATS.map((_, seat) => $(`player-${seat}`).value);
     setSpeed();
     remember();
   });

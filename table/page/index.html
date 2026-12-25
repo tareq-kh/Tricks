@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Trix card table</title>
-<meta name="claude:search" content="A table for the four-player card game Trix (تركس, also written Trex or Tricks), played in the Levant and the Gulf. You play a full match of 20 deals with the mouse or by touch against three computer players: King of Hearts, Queens, Diamonds, Ltoosh and Trix, with doubling. Green felt in an inlaid wooden frame, with a squared notebook that keeps the score. You can take moves back, replay a deal, show all four hands and change the house rules.">
+<meta name="claude:search" content="A table for the four-player card game Trix (تركس, also written Trex or Tricks), played in the Levant and the Gulf. You play a full match of 20 deals with the mouse or by touch against three computer players that think ahead: King of Hearts, Queens, Diamonds, Ltoosh and Trix, with doubling. Green felt in an inlaid wooden frame, with a squared notebook that keeps the score. You can ask for a hint with the points to expect from each card, take moves back, replay a deal, show all four hands and change the house rules.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -42,7 +42,7 @@
       <svg id="center" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#star" x="-10" y="-10" width="20" height="20"/></svg>
       <div id="cards"></div>
       <div id="bar">
-        <button id="hint" title="What the rule-based player would do">Hint</button>
+        <button id="hint" title="What the search bot would do, and the points it expects">Hint</button>
         <p id="status"></p>
         <button id="back">Take back</button>
       </div>
@@ -109,14 +109,9 @@
       </div>
     </fieldset>
     <fieldset>
-      <legend>Seats you play yourself</legend>
-      <div class="choices">
-        <label><input type="checkbox" name="person" value="0"> <span>You</span></label>
-        <label><input type="checkbox" name="person" value="1"> <span>Right</span></label>
-        <label><input type="checkbox" name="person" value="2"> <span>Across</span></label>
-        <label><input type="checkbox" name="person" value="3"> <span>Left</span></label>
-      </div>
-      <p class="note">The rule-based player takes the others. A seat you play shows its cards.</p>
+      <legend>Players</legend>
+      <div id="players"></div>
+      <p class="note">The search bot is the stronger one. A seat that you play shows its cards.</p>
     </fieldset>
     <div class="buttons"><button value="" class="main">Done</button></div>
   </form>

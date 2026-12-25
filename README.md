@@ -2,7 +2,7 @@
 
 The card game Trix (تركس) as a program: first the game itself, then a table to play it with the mouse, and finally an AI that beats people at it.
 
-The game and the table are finished. The AI comes next. Until then, a simple rule-based player takes the other three seats.
+The game and the table are finished, and there are two computer players. The rule-based player follows simple rules. The search bot thinks ahead and is much stronger. Next comes an AI that learns by playing against itself.
 
 ## Play with the mouse
 
@@ -10,11 +10,11 @@ Download [trix.html](trix.html) and open it in a browser. This one file is the w
 
 Click a card to play it. Cards you may not play are grey. A click on the empty table makes the others hurry. The buttons do the rest:
 
-- **Hint** shows what the rule-based player would do, and **Take back** undoes your last choice.
+- **Hint** shows what the search bot would do and how many points it expects from every choice. **Take back** undoes your last choice.
 - **Replay deal** starts the same cards again, **Last trick** shows it once more, and **Show hands** opens all four hands.
 - **New match** has the house rules. The same match number always deals the same cards.
 - **Save or load** turns the match into text. `trix.Match.load` in Python reads that text too.
-- **Settings** has the speed of the others, and the seats you play yourself.
+- **Settings** has the speed of the others, and who plays each seat: you, the search bot or the rule-based player.
 
 ## Play a match from Python
 
@@ -36,7 +36,7 @@ print(match.scores)
 
 The same seed always deals the same cards. `match.play("7H")` plays a card by its name, and `match.save()` turns the match into text that `trix.Match.load` can replay.
 
-`match.bot_move()` is what a simple rule-based player would do. It uses only what the player to move may know, and wins about 660 points a match against three players who pick at random.
+`match.bot_move()` is what the rule-based player would do, and `match.bot_move(deals=200)` is what the search bot would do. `match.expected_points(deals=200)` has the points that the search bot expects from every legal move. Both players use only what the player to move may know.
 
 `match.to_move` says whose turn it is, and `match.view(seat)` is everything one player may know. Never read the turn from a view: it hides when another player is deciding in secret.
 
@@ -72,6 +72,23 @@ print(jax.vmap(game.legal_actions_mask)(states).shape)
 
 Both versions must always agree. They are compared after every move on the same random deals.
 
+## How the search bot works
+
+It never looks at hidden cards. In every turn it does this a few hundred times:
+
+1. It deals the cards it cannot see. They have to fit everything it knows, such as who could not follow a suit. Deals that explain what the others did come up more often: their contracts, their doubles and every card they played.
+2. It plays this deal to the end once for each of its moves, with the rule-based player in all four seats.
+
+Then it makes the move that brought the most points on average.
+
+`arena` measures how strong a player is. One player sits down with three of another kind and plays every match from all four seats, so that good and bad cards even out:
+
+```sh
+cargo run --release --bin arena -- search:200 simple 100
+```
+
+Against three rule-based players, the search bot wins about 235 points a match when it plays out 200 deals per move, and about 246 with 500. The points of a match add up to 0, so an equal player would win none.
+
 ## The rules
 
 [RULES.md](RULES.md) has the exact rules, and a switch for each house rule. Please read it once: anything that is not how you play has to be fixed before an AI learns it.
@@ -81,7 +98,7 @@ Both versions must always agree. They are compared after every move on the same 
 | Folder | What is in it |
 | --- | --- |
 | `engine` | The rules, in Rust |
-| `bots` | The rule-based player, in Rust |
+| `bots` | The two computer players and the arena, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |

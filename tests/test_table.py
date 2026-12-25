@@ -2,6 +2,8 @@
 
 import itertools
 import json
+import math
+import re
 import subprocess
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -11,10 +13,11 @@ import pytest
 import trix
 from trix import Move
 
+PAGE = Path(__file__).parents[1] / "trix.html"
 SEATS = ("You", "Right", "Across", "Left")
 NAMES = {"king": "King of Hearts", "queens": "Queens", "diamonds": "Diamonds", "ltoosh": "Ltoosh", "trix": "Trix"}
 MATCHES = [
-    {"seed": 7, "rules": {}, "people": [0, 2], "by": "mouse"},
+    {"seed": 7, "rules": {}, "players": ["person", "simple", "person", "search"], "by": "mouse"},
     {
         "seed": 2024,
         "rules": {
@@ -25,17 +28,21 @@ MATCHES = [
             "swapped_points": True,
             "stop_early": False,
         },
-        "people": [0],
+        "players": ["person", "simple", "simple", "simple"],
         "by": "finger",
     },
-    {"seed": 53, "rules": {"doubling": False, "redeal": False}, "people": [0], "by": "keyboard"},
+    {
+        "seed": 53,
+        "rules": {"doubling": False, "redeal": False},
+        "players": ["person", "simple", "simple", "simple"],
+        "by": "keyboard",
+    },
 ]
 
 
 def test_the_page_is_built_from_its_latest_parts():
-    root = Path(__file__).parents[1]
-    page = (root / "trix.html").read_text()
-    for part in (root / "table/page").iterdir():
+    page = PAGE.read_text()
+    for part in (PAGE.parent / "table/page").iterdir():
         assert part.name == "index.html" or part.read_text().strip() in page, f"run table/build.py: {part.name} changed"
 
 
@@ -89,6 +96,11 @@ def moves_shown(turn: dict, match: trix.Match) -> list[str]:
     return [moves.get(words, words) for words in turn["choices"]]
 
 
+def rounded(points: float) -> int:
+    """To whole points as JavaScript does it: halves go up."""
+    return math.floor(points + 0.5)
+
+
 @pytest.mark.parametrize("index", range(len(MATCHES)))
 def test_a_whole_match(played, index):
     asked_for, shown = MATCHES[index], played[index]
@@ -97,18 +109,24 @@ def test_a_whole_match(played, index):
     rules = {rule: tuple(value) if isinstance(value, list) else value for rule, value in asked_for["rules"].items()}
     assert match.over and match.seed == asked_for["seed"] and match.rules == trix.Rules(**rules)
 
-    # Every turn offered exactly the legal moves, and every other move was the bot's.
+    # Every turn offered exactly the legal moves, every hint was right, and every other move was the bot's.
+    deals = {"simple": 0, "search": int(re.search(r"const DEALS = (\d+);", PAGE.read_text())[1])}
     turns = {turn["made"]: turn for turn in shown["turns"]}
     replay = trix.Match(match.seed, match.rules)
     for made, move in enumerate(match.moves):
+        player = asked_for["players"][replay.to_move]
         if turn := turns.get(made):
             choices = moves_shown(turn, replay)
-            assert replay.to_move in asked_for["people"] and sorted(choices) == sorted(map(str, replay.legal()))
-            assert turn["hint"] < 0 or choices[turn["hint"]] == str(replay.bot_move())
-        elif replay.to_move in asked_for["people"]:
+            assert player == "person" and sorted(choices) == sorted(map(str, replay.legal()))
+            if turn["hint"] >= 0:
+                expected = replay.expected_points(deals["search"])
+                assert [int(points) for points in turn["expected"]] == [rounded(expected[Move[name]]) for name in choices]
+                is_secret = replay.phase in ("double", "redeal")  # the bot itself does not think about those
+                assert is_secret or choices[turn["hint"]] == str(replay.bot_move(deals["search"]))
+        elif player == "person":
             assert replay.legal() == (Move["pass"],)
         else:
-            assert move == replay.bot_move()
+            assert move == replay.bot_move(deals[player])
         replay.play(move)
 
     # Every number that was shown is right.

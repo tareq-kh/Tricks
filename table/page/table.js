@@ -9,6 +9,8 @@ const NAMES = {
   trix: { full: "Trix", short: "Trix", arabic: "تركس" },
 };
 
+const PLAYERS = { person: "Played by you", search: "Search bot", simple: "Rule-based bot" };
+
 const $ = (id) => document.getElementById(id);
 const signed = (points) => (points < 0 ? `−${-points}` : points > 0 ? `+${points}` : "0");
 
@@ -23,7 +25,7 @@ function priceOf(contract, rules) {
   }[contract];
 }
 
-/** Makes everything that stays on the screen for good: the cards, the plates and the notebook. */
+/** Makes everything that stays on the page for good: cards, plates, notebook and the choice of players. */
 function setTable() {
   const crown = `<svg viewBox="0 0 20 16" aria-label="owns the kingdom"><path d="M1 3l5 4 4-7 4 7 5-4-2 12H3z"/></svg>`;
   SEATS.forEach((name, seat) => $("bar").insertAdjacentHTML("beforebegin", `
@@ -48,6 +50,9 @@ function setTable() {
       <th scope="row">${NAMES[contract].short} <span lang="ar">${NAMES[contract].arabic.split(" ")[0]}</span></th>${cells}</tr>`).join(""),
   ).join("");
   document.querySelector("#pad tfoot").innerHTML = `<tr id="totals"><th scope="row">Total</th>${cells}</tr>`;
+  const kinds = Object.entries(PLAYERS).map(([kind, name]) => `<option value="${kind}">${name}</option>`).join("");
+  $("players").innerHTML = SEATS.map((name, seat) =>
+    `<label class="field"><span>${name}</span> <select id="player-${seat}">${kinds}</select></label>`).join("");
 }
 
 /**
@@ -99,11 +104,22 @@ function showCards(now, size, { open, trick, can, dealing }) {
     element.classList.toggle("cannot", !playable && can.hand.includes(card));
     element.classList.toggle("best", best?.[1] === card);
     element.classList.toggle("twice", !place.gone && now.doubled.some((cards) => cards.includes(card)));
-    element.classList.remove("hinted");
     const visible = place.up && !place.gone;
     element.ariaHidden = !visible;
     element.ariaLabel = visible ? nameOf(card) : null;
   });
+}
+
+/** Marks the move that the search bot would make, and writes on every choice what it expects from it. */
+function showAdvice(advice) {
+  for (const choice of document.querySelectorAll("#felt [data-move]")) {
+    const move = Number(choice.dataset.move);
+    const points = advice?.points[move];
+    choice.classList.toggle("hinted", move === advice?.best);
+    if (points) choice.dataset.expected = points;
+    else delete choice.dataset.expected;
+    choice.title = points ? `The search bot expects ${points}` : "";
+  }
 }
 
 /** Who takes a trick: the highest card of the suit led. */

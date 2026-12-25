@@ -7,10 +7,9 @@ resolver = "3"
 lto = "thin"
 codegen-units = 1
 
-# For the page: small, because the page carries the whole engine.
+# For the page, which carries the whole engine.
 [profile.page]
 inherits = "release"
-opt-level = "s"
 lto = true
 panic = "abort"
 strip = true

@@ -60,6 +60,7 @@ class View:
     to_move: int
     asked: Move | None  # the card this player may double now
     deal: int  # how many deals are finished
+    redeals: int  # how often this deal has been thrown in
     owner: int
     contract: str | None
     contracts_left: tuple[str, ...]
@@ -71,6 +72,7 @@ class View:
     trick: tuple[tuple[int, Move], ...]
     captured: tuple[Cards, ...]
     doubled: tuple[Cards, ...]
+    excluded: tuple[Cards, ...]  # what everyone knows a seat does not hold
     could_hold: tuple[Cards, ...]  # exact, from everything that happened
 
 
@@ -147,17 +149,26 @@ class Match:
         """Plays a move, by number or by name, for the seat to move."""
         self._match.play(Move[move] if isinstance(move, str) else move)
 
-    def bot_move(self) -> Move:
-        """The move that a simple rule-based player would make for the seat to move.
+    def bot_move(self, deals: int = 0) -> Move:
+        """The move that a computer player would make for the seat to move.
 
-        It uses only what that seat may know.
+        Without `deals`, this is the rule-based player. Otherwise it is the search bot, which plays
+        out this many deals before it decides. Both use only what that seat may know.
         """
-        return Move(self._match.bot_move())
+        return Move(self._match.bot_move(deals))
+
+    def expected_points(self, deals: int = 200) -> dict[Move, float]:
+        """The points that the search bot expects from each legal move of the seat to move.
+
+        For a card or a double, these are that seat's points in the whole deal. For a contract or
+        new cards, they say how much better than the average player it does.
+        """
+        return {Move(move): points for move, points in self._match.expected_points(deals)}
 
     def view(self, seat: int) -> View:
         """What this seat may know now."""
         view = self._match.view(seat)
-        for key in ("captured", "doubled", "could_hold"):
+        for key in ("captured", "doubled", "excluded", "could_hold"):
             view[key] = tuple(map(_moves, view[key]))
         for key in ("plays", "trick"):
             view[key] = tuple((player, Move(card)) for player, card in view[key])

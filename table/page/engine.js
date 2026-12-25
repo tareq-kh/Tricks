@@ -1,4 +1,4 @@
-// The match. The rules and the rule-based player run in WebAssembly, built from Rust.
+// The match. The rules and both computer players run in WebAssembly, built from Rust.
 
 const CONTRACTS = ["king", "queens", "diamonds", "ltoosh", "trix"];
 
@@ -59,8 +59,18 @@ const game = {
   },
 
   /** What the rule-based player would do for the seat to move. */
-  botMove() {
-    return this.wasm.bot_move();
+  simpleMove() {
+    return this.wasm.simple_move();
+  },
+
+  /** Lets the search bot play out more deals for the seat to move. Returns what it would do by now. */
+  think(deals) {
+    return this.wasm.think(deals);
+  },
+
+  /** The points that the search bot expects from a legal move, once it has thought. */
+  expected(move) {
+    return this.wasm.expected(move);
   },
 
   /** Everything about the match, with every card visible. */

@@ -409,6 +409,7 @@ class Trix:
             "to_move": jnp.where(secret, s.owner, s.current_player).astype(jnp.int8),
             "asked": jnp.where(asked, jnp.asarray(CAN_DOUBLE)[_asked(s)], -1).astype(jnp.int8),
             "deal": s.deal,
+            "redeals": s.redeals,
             "owner": s.owner,
             "used": s.used,
             "contract": s.contract,
@@ -421,6 +422,7 @@ class Trix:
             "n_played": s.n_played,
             "won_by": s.won_by,
             "doubled_by": jnp.where(s.doubled, s.dealt[CAN_DOUBLE], -1).astype(jnp.int8),
+            "excluded": s.excluded & (s.phase != DEAL),
             "could_hold": self.could_hold(s, seat),
         }
 
