@@ -58,6 +58,7 @@ if ! running; then
 fi
 cat <<END
 Started. It goes on when you log out. In the end, the networks are in $folder/network.trix
-Follow it:  tail -f $log
-Stop it:    kill -- -$(cat "$folder/pid")
+Follow it:   tail -f $log
+See graphs:  ./graphs.py
+Stop it:     kill -- -$(cat "$folder/pid")
 END

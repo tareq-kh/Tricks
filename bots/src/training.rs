@@ -121,10 +121,17 @@ impl Clock {
         self.before + self.start.elapsed().as_secs_f64()
     }
 
+    /// Writes a line to the log. `graphs.html` finds the numbers in these lines, so whoever changes
+    /// one has to look there too.
     fn say(&self, text: &str) {
-        let minutes = (self.spent() / 60.0).round() as u32;
-        println!("{:2}:{:02}  {text}", minutes / 60, minutes % 60);
+        println!("{:>5}  {text}", hours(self.spent()));
     }
+}
+
+/// Hours and minutes, such as 9:30.
+fn hours(seconds: f64) -> String {
+    let minutes = (seconds / 60.0).round() as u32;
+    format!("{}:{:02}", minutes / 60, minutes % 60)
 }
 
 impl Training {
@@ -147,7 +154,8 @@ impl Training {
     fn run(&mut self) {
         let Settings { hours, threads, lessons, batch, exams, .. } = self.settings;
         let total = 3600.0 * if exams { (hours - LAST_HOURS).max(0.0) } else { hours };
-        self.clock.say(&format!("{threads} processor threads play and learn."));
+        let end = self::hours(total);
+        self.clock.say(&format!("{threads} processor threads play and learn until {end}."));
         let seed = self.random.below(u64::MAX);
         let practice = Practice::start(threads, seed, HABITS, Team::default());
         let mut opponents = vec![];

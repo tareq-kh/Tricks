@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9;
+  --card: #fff;
+  --edge: #0b0b0b1a;
+  --ink: #191919;
+  --quiet: #666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --line: #257de0;
+  --track: #cce3fd;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b;
+    --card: #191919;
+    --edge: #ffffff1a;
+    --ink: #efefef;
+    --quiet: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --line: #338ced;
+    --track: #0e3d7e;
+  }
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1, h2, h3, p, dl, dd { margin: 0; }
+h1 { font-size: 24px; }
+h2 { margin-top: 32px; font-size: 18px; }
+h3 { font-size: 15px; }
+p, dt, dd small, figcaption span { color: var(--quiet); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+select { font: inherit; }
+.cards { display: grid; gap: 12px; margin-top: 12px; }
+.tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.large { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+.small { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.cards > * {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--card);
+}
+dd { font-size: 26px; font-weight: 600; }
+dd small { display: block; font-size: 13px; font-weight: 400; }
+.meter { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--track); }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--line); }
+figcaption span { display: block; font-size: 13px; }
+.waiting { padding: 48px 0; text-align: center; }
+.after { margin-top: 24px; }
+
+svg { display: block; width: 100%; margin-top: 8px; overflow: visible; outline-offset: 4px; }
+svg text { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+svg .end { fill: var(--ink); font-size: 14px; font-weight: 600; }
+.grid { stroke: var(--grid); }
+.zero { stroke: var(--axis); }
+.goal { stroke: var(--quiet); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.band { fill: var(--line); opacity: 0.1; }
+.line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: var(--line); stroke: var(--card); stroke-width: 2; }
+.cross { stroke: var(--axis); }
+
+#tip {
+  position: absolute;
+  z-index: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 2px 10px #0002;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#tip b { display: block; font-size: 15px; }
+details { margin-top: 24px; }
+summary { cursor: pointer; }
+.wide { overflow-x: auto; }
+table { margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 16px 4px 0; border-bottom: 1px solid var(--grid); text-align: start; }
+th { color: var(--quiet); font-weight: 400; }
+a { color: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Training</h1>
+  <select id="training" aria-label="Which training"></select>
+  <p id="state" role="status">Reading the log …</p>
+</header>
+<main id="main" hidden>
+  <dl class="cards tiles" id="tiles"></dl>
+
+  <h2>How well the networks play</h2>
+  <p>Now and then, a network plays against three others of a kind. If it is as good as they are, it gets 0 points
+    and wins 25% of the matches.</p>
+  <div class="cards large" id="exams"></div>
+
+  <h2>Learning error</h2>
+  <p>How far off the networks are when they guess the points of a move. It goes down while they learn, but
+    can go up again when they start to play differently. Only the exams above say how good they are.</p>
+  <div class="cards small" id="errors"></div>
+
+  <details>
+    <summary>All exams as a table</summary>
+    <div class="wide"><table id="exam-table"></table></div>
+  </details>
+  <details>
+    <summary>The learning error as a table</summary>
+    <div class="wide"><table id="error-table"></table></div>
+  </details>
+  <p class="after"><a id="download" download>Download the newest networks</a></p>
+</main>
+<div id="tip" hidden></div>
+
+<script>
+const PARTS = {
+  king: "King of Hearts",
+  queens: "Queens",
+  diamonds: "Diamonds",
+  ltoosh: "Ltoosh",
+  trix: "Trix",
+  choice: "Choosing the contract",
+};
+const RULES = "rule-based players";
+const QUICK = "quick search bots";
+/** What the search bot itself gets against three rule-based players. */
+const SEARCH_BOT = 253;
+
+const $ = (id) => document.getElementById(id);
+const clock = (minutes) => `${Math.floor(minutes / 60)}:${String(Math.round(minutes % 60)).padStart(2, "0")}`;
+const signed = (points) => `${points > 0 ? "+" : points < 0 ? "−" : ""}${Math.abs(points)}`;
+
+function build(name, attributes = {}, ...inside) {
+  const drawn = ["svg", "path", "line", "circle", "text", "rect", "g"].includes(name);
+  const node = drawn ? document.createElementNS("http://www.w3.org/2000/svg", name) : document.createElement(name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  node.append(...inside);
+  return node;
+}
+
+/** Finds the numbers in the lines that bots/src/training.rs writes. */
+function read(log) {
+  const training = { state: "", until: 0, time: 0, exercises: 0, speed: 0, reports: [], exams: [], crashes: 0 };
+  let before = 0;
+  for (const line of log.split("\n")) {
+    if (line.startsWith("It has crashed")) training.crashes++;
+    const [, hours, minutes, text] = line.match(/^\s*(\d+):(\d\d)  (.*)$/) ?? [];
+    if (!text) continue;
+    const time = 60 * hours + Number(minutes);
+    training.time = time;
+    const start = text.match(/processor threads play and learn(?: until (\d+):(\d\d))?/);
+    const report = text.match(/^([\d.]+) million exercises since the start\. Error: (.*)$/);
+    const exam = text.match(/^EXAM of (\S+?)( while thinking ahead)? against three (.*?): wins (\d+)%.* ([+-]\d+) points a match, give or take (\d+)$/);
+    if (start) {
+      // It goes on after a stop. What came after the last save is lost.
+      training.reports = training.reports.filter((report) => report.time <= time);
+      training.until = start[1] ? 60 * start[1] + Number(start[2]) : 0;
+      training.state = "Running.";
+      before = training.exercises;
+    } else if (report) {
+      training.exercises = before + Number(report[1]);
+      const errors = report[2].split(", ").map((error) => error.split(" "));
+      training.reports.push({ time, exercises: training.exercises, errors: Object.fromEntries(errors) });
+    } else if (exam) {
+      const [, who, ahead, others, wins, points, margin] = exam;
+      training.exams.push({ time, who, ahead, others, wins: +wins, points: +points, margin: +margin });
+    } else if (text.startsWith("The training is over")) {
+      training.state = "The training is over.";
+    } else if (text.startsWith("The last exams")) {
+      training.state = "The last exams are running.";
+    } else if (text === "Done.") {
+      training.state = "The training and the last exams are over.";
+    }
+  }
+  const [last, earlier] = [training.reports.at(-1), training.reports.findLast((one, i, all) => one.time <= all.at(-1).time - 10)];
+  if (earlier) training.speed = ((last.exercises - earlier.exercises) * 1e6) / (60 * (last.time - earlier.time));
+  return training;
+}
+
+/** Round numbers in a range, a few of them. */
+function ticks(from, to, steps) {
+  const step = steps.find((step) => (to - from) / step <= 5) ?? steps.at(-1);
+  const first = Math.ceil(from / step - 1e-9);
+  return Array.from({ length: Math.floor(to / step + 1e-9) - first + 1 }, (_, i) => (first + i) * step);
+}
+const NUMBERS = [-3, -2, -1, 0, 1, 2, 3].flatMap((power) => [1, 2, 5].map((n) => n * 10 ** power));
+const MINUTES = [1, 2, 5, 10, 20, 30, 60, 120, 240, 480, 960];
+
+/** Makes room for all charts of a section and then draws them, as wide as there is room. */
+function charts(place, all) {
+  const figures = all.map(({ title, about }) =>
+    build("figure", {}, build("figcaption", {}, build("h3", {}, title), build("span", {}, about))),
+  );
+  place.replaceChildren(...figures);
+  all.forEach((one, i) => {
+    figures[i].append(one.points.length ? chart(figures[i].clientWidth - 32, one) : build("p", { class: "waiting" }, one.waiting));
+  });
+}
+
+/** A line over the time. Each point has a time, a value, maybe a margin, and what the tip says. */
+function chart(width, { title, points, until, height, show, goals = [], dots = false }) {
+  const [left, right, top, bottom] = [40, 48, 18, 24];
+  const values = points.flatMap(({ value, margin = 0 }) => [value - margin, value + margin]);
+  values.push(...goals.map((goal) => goal.value));
+  let [low, high] = [Math.min(...values), Math.max(...values)];
+  const air = 0.08 * (high - low) || 0.1;
+  [low, high] = [low - air, high + air];
+  const end = Math.max(until, points.at(-1).time, 1);
+  const x = (time) => left + (time / end) * (width - left - right);
+  const y = (value) => top + ((high - value) / (high - low)) * (height - top - bottom);
+  const path = (list) => `M${list.map(([time, value]) => `${x(time).toFixed(1)} ${y(value).toFixed(1)}`).join("L")}`;
+
+  const last = points.at(-1);
+  const svg = build("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    height,
+    role: "img",
+    tabindex: 0,
+    "aria-label": `${title}: ${show(points[0].value)} at ${clock(points[0].time)}, ${show(last.value)} at ${clock(last.time)}`,
+  });
+  for (const value of ticks(low, high, NUMBERS)) {
+    svg.append(
+      build("line", { class: "grid", x1: left, x2: width - right, y1: y(value), y2: y(value) }),
+      build("text", { x: left - 8, y: y(value) + 4, "text-anchor": "end" }, show(+value.toFixed(6))),
+    );
+  }
+  for (const time of ticks(0, end, MINUTES)) {
+    svg.append(build("text", { x: x(time), y: height - 4, "text-anchor": "middle" }, clock(time)));
+  }
+  for (const { value, name, line } of goals) {
+    svg.append(build("line", { class: line, x1: left, x2: width - right, y1: y(value), y2: y(value) }));
+    // The name goes to the side where the line does not end.
+    const under = last.value > value;
+    if (name) svg.append(build("text", { x: width - right, y: y(value) + (under ? 16 : -6), "text-anchor": "end" }, name));
+  }
+  if (last.margin !== undefined) {
+    const above = points.map(({ time, value, margin }) => [time, value + margin]);
+    const below = points.map(({ time, value, margin }) => [time, value - margin]).reverse();
+    svg.append(build("path", { class: "band", d: `${path([...above, ...below])}Z` }));
+  }
+  svg.append(build("path", { class: "line", d: path(points.map(({ time, value }) => [time, value])) }));
+  const cross = build("line", { class: "cross", y1: top, y2: height - bottom, visibility: "hidden" });
+  svg.append(cross);
+  for (const { time, value } of dots ? points : [last]) {
+    svg.append(build("circle", { class: "dot", cx: x(time), cy: y(value), r: 5 }));
+  }
+  svg.append(build("text", { class: "end", x: x(last.time) + 10, y: y(last.value) + 5 }, show(last.value)));
+
+  let chosen = points.length - 1;
+  const point = (i) => {
+    chosen = Math.max(0, Math.min(points.length - 1, i));
+    const { time, value, tip } = points[chosen];
+    cross.setAttribute("x1", x(time));
+    cross.setAttribute("x2", x(time));
+    cross.setAttribute("visibility", "visible");
+    $("tip").replaceChildren(build("b", {}, show(value)), ...[...tip, clock(time)].map((text) => build("div", {}, text)));
+    $("tip").hidden = false;
+    const box = svg.getBoundingClientRect();
+    const [beside, wide] = [box.left + x(time) + 14, $("tip").offsetWidth];
+    const fits = beside + wide < document.documentElement.clientWidth;
+    $("tip").style.left = `${scrollX + (fits ? beside : Math.max(4, beside - 28 - wide))}px`;
+    $("tip").style.top = `${scrollY + box.bottom + 4}px`;
+  };
+  const leave = () => {
+    cross.setAttribute("visibility", "hidden");
+    $("tip").hidden = true;
+  };
+  svg.addEventListener("pointermove", (event) => {
+    const away = points.map(({ time }) => Math.abs(svg.getBoundingClientRect().left + x(time) - event.clientX));
+    point(away.indexOf(Math.min(...away)));
+  });
+  svg.addEventListener("pointerleave", leave);
+  svg.addEventListener("focus", () => svg.matches(":focus-visible") && point(chosen));
+  svg.addEventListener("blur", leave);
+  svg.addEventListener("keydown", ({ key }) => {
+    if (key === "ArrowLeft") point(chosen - 1);
+    if (key === "ArrowRight") point(chosen + 1);
+  });
+  return svg;
+}
+
+function tile(name, value, more, share) {
+  const inside = build("dd", {}, value, build("small", {}, more));
+  if (share !== undefined) {
+    const bar = build("i", { style: `width: ${Math.min(100, 100 * share)}%` });
+    inside.append(build("div", { class: "meter" }, bar));
+  }
+  $("tiles").append(build("div", {}, build("dt", {}, name), inside));
+}
+
+function table(place, head, rows) {
+  const row = (cells, kind) => build("tr", {}, ...cells.map((cell) => build(kind, {}, cell)));
+  place.replaceChildren(row(head, "th"), ...rows.map((cells) => row(cells, "td")));
+}
+
+function show(training) {
+  const { until, time, exams, reports } = training;
+  $("tip").hidden = true;
+  $("tiles").replaceChildren();
+  $("main").hidden = false;
+
+  const share = until && training.state === "Running." ? time / until : undefined;
+  tile("Time", clock(time), until ? `of ${clock(until)} hours, and then the last exams` : "hours of training", share);
+  const speed = Math.round(training.speed / 100) * 100;
+  const count = Math.round(training.exercises).toLocaleString("en");
+  tile("Exercises", `${count} million`, speed ? `${speed.toLocaleString("en")} a second` : "so far");
+  const names = [...new Set(exams.map(({ others, ahead }) => `${others}${ahead ? ", thinking ahead" : ""}`))];
+  for (const name of names) {
+    const last = exams.findLast(({ others, ahead }) => name === `${others}${ahead ? ", thinking ahead" : ""}`);
+    tile(`Against ${name}`, signed(last.points), `points a match, wins ${last.wins}%`);
+  }
+
+  const against = (others) =>
+    exams
+      .filter((exam) => exam.others === others && !exam.ahead)
+      .map(({ time, points, margin, wins, who }) => {
+        const tip = [`points a match, give or take ${margin}`, `wins ${wins}% of the matches`, who];
+        return { time, value: points, margin, tip };
+      });
+  const waiting = training.state === "Running." ? "The first exam comes in the first hour." : "There was no exam.";
+  const even = { value: 0, line: "zero" };
+  const bot = { value: SEARCH_BOT, line: "goal", name: `The search bot gets +${SEARCH_BOT}` };
+  const level = { value: 0, line: "goal", name: "As good as the bots" };
+  const large = { until, waiting, height: 240, show: signed, dots: true };
+  const first = { points: against(RULES), goals: [even, bot] };
+  first.about = "Points a match, by hours of training. The band is the margin of error.";
+  const second = { points: against(QUICK), goals: [level] };
+  second.about = "The same against bots that play out 100 imagined deals before each move.";
+  charts($("exams"), [
+    { ...large, ...first, title: `Against three ${RULES}` },
+    { ...large, ...second, title: `Against three ${QUICK}` },
+  ]);
+  const digits = (value) => String(+value.toFixed(3));
+  const small = { about: "", until, waiting: "Nothing learned yet.", height: 150, show: digits };
+  const errors = (part) => reports.map(({ time, errors }) => ({ time, value: Number(errors[part]), tip: ["error"] }));
+  charts($("errors"), Object.entries(PARTS).map(([part, title]) => ({ ...small, title, points: errors(part) })));
+
+  table(
+    $("exam-table"),
+    ["Time", "Network", "Against three", "Matches won", "Points a match"],
+    exams.map(({ time, who, ahead, others, wins, points, margin }) => {
+      return [clock(time), `${who}${ahead ? ", thinking ahead" : ""}`, others, `${wins}%`, `${signed(points)} ± ${margin}`];
+    }),
+  );
+  const parts = Object.keys(PARTS);
+  table(
+    $("error-table"),
+    ["Time", "Million exercises", ...Object.values(PARTS)],
+    reports.map(({ time, exercises, errors }) => [clock(time), exercises.toFixed(1), ...parts.map((part) => errors[part])]),
+  );
+}
+
+let shown = "";
+let training = null;
+
+/** Gets the newest log and draws it if it has changed. */
+async function update() {
+  try {
+    const names = await (await fetch("trainings")).json();
+    if (!names.length) {
+      $("state").textContent = "There is no training yet. ./train.sh starts one.";
+      return;
+    }
+    const name = names.includes($("training").value) ? $("training").value : names[0];
+    $("training").replaceChildren(...names.map((name) => build("option", {}, name)));
+    $("training").value = name;
+    const folder = encodeURIComponent(name);
+    const answer = await fetch(`${folder}/log.txt`);
+    const log = await answer.text();
+    if (`${name}\n${log}` !== shown) {
+      shown = `${name}\n${log}`;
+      training = read(log);
+      show(training);
+    }
+    document.title = `Training: ${name}`;
+    $("download").href = `${folder}/network.trix`;
+    const [now, changed] = ["Date", "Last-Modified"].map((header) => new Date(answer.headers.get(header)));
+    const quiet = Math.round((now - changed) / 60000);
+    const silent = quiet > 20 && / running\.$|^Running/.test(training.state);
+    const state = silent ? `No news for ${quiet} minutes. Is it still running?` : training.state;
+    const crashes = training.crashes ? ` It has crashed and gone on (${training.crashes}×).` : "";
+    $("state").textContent = `${state}${crashes} Checked at ${new Date().toLocaleTimeString("en-GB")}.`;
+  } catch {
+    $("state").textContent = "No contact. Is graphs.py still running?";
+  }
+}
+
+$("training").addEventListener("change", update);
+new ResizeObserver(() => training && show(training)).observe(document.body);
+update();
+setInterval(update, 15000);
+</script>
+</body>
+</html>

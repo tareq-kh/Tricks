@@ -109,7 +109,9 @@ It fetches Rust into the folder `.tools`, needs no root rights and goes on when 
 
 It uses all cores of the processor and no graphics card. Most of the time goes into playing the practice deals. The networks are small and need few numbers at a time, so the processor learns from these deals on the side. The more cores it has, the more the networks learn in a night.
 
-`runs/night/log.txt` shows how it goes. Only the lines with EXAM say how well the networks play: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
+`./graphs.py` shows graphs of it in the browser while it goes on. It only reads the log, `runs/night/log.txt`, so it can be started and stopped at any time. Through SSH, it also says how to open the graphs on your own computer. With `--lan`, other devices in your network can open them too.
+
+What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
 
 ```sh
 target/release/arena runs/night/network.trix search:200 100
@@ -139,6 +141,7 @@ There are six networks: one for each contract, and one that chooses the contract
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `bindings`, `python` | The Python package `trix` |
 | `train.sh` | Starts the training |
+| `graphs.py`, `graphs.html` | Graphs of the training, drawn from its log |
 | `python/trix/jax_engine.py` | The second engine, for the GPU |
 | `tests` | Tests for the package and the table, and the comparison of both engines |
 
