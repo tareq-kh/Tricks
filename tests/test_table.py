@@ -14,6 +14,7 @@ import trix
 from trix import Move
 
 PAGE = Path(__file__).parents[1] / "trix.html"
+DEALS = int(re.search(r"const DEALS = (\d+);", PAGE.read_text())[1])
 SEATS = ("You", "Right", "Across", "Left")
 NAMES = {"king": "King of Hearts", "queens": "Queens", "diamonds": "Diamonds", "ltoosh": "Ltoosh", "trix": "Trix"}
 MATCHES = [
@@ -79,6 +80,24 @@ def test_the_page_knows_every_house_rule():
         assert match.rules == rules and (match.moves, match.scores) == play_among_bots(seed, rules)
 
 
+def test_trained_networks_think_ahead_in_the_page(network_file):
+    [shown] = play_in_the_page([{"seed": 3, "by": "networks", "networks": str(network_file)}])
+    assert shown["players"] == ["network"] * 4
+    assert [note.split(".")[0] for note in shown["notes"]] == [
+        "Choose the file network",
+        "This file has no networks for this table",
+        "They are here, and think ahead before every move",
+    ]
+    match = trix.Match.load(shown["save"])
+    network = trix.Network.load(network_file)
+    replay = trix.Match(match.seed, match.rules)
+    for move in match.moves:
+        is_secret = replay.phase in ("double", "redeal")
+        assert move == replay.bot_move(0 if is_secret else DEALS, network=network)
+        replay.play(move)
+    assert replay.deal == 2
+
+
 @pytest.fixture(scope="module")
 def played():
     return play_in_the_page(MATCHES)
@@ -110,7 +129,7 @@ def test_a_whole_match(played, index):
     assert match.over and match.seed == asked_for["seed"] and match.rules == trix.Rules(**rules)
 
     # Every turn offered exactly the legal moves, every hint was right, and every other move was the bot's.
-    deals = {"simple": 0, "search": int(re.search(r"const DEALS = (\d+);", PAGE.read_text())[1])}
+    deals = {"simple": 0, "search": DEALS}
     turns = {turn["made"]: turn for turn in shown["turns"]}
     replay = trix.Match(match.seed, match.rules)
     for made, move in enumerate(match.moves):

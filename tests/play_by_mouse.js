@@ -3,7 +3,8 @@
 //
 //   node tests/play_by_mouse.js '[{"seed": 7, "rules": {"redeal": false}, "players": ["person", "simple", "search", "simple"], "by": "mouse"}]'
 //
-// With "by": "bots" the rule-based players play the match among themselves, without showing it.
+// With "by": "bots" the rule-based players play the match among themselves, without showing it. With
+// "by": "networks" the trained networks from the file "networks" play two deals of it.
 
 const path = require("node:path");
 const { chromium } = require("playwright");
@@ -175,7 +176,7 @@ async function playAmongBots(browser, { seed, rules }) {
     await game.open();
     game.start(seed, { ...USUAL_RULES, ...rules });
     while (game.look().phase !== "over") {
-      game.play(game.simpleMove());
+      game.play(game.guess(false));
       game.deal();
     }
     return game.save();
@@ -184,9 +185,34 @@ async function playAmongBots(browser, { seed, rules }) {
   return { save };
 }
 
+async function playAmongNetworks(browser, { seed, networks }) {
+  const page = await browser.newPage();
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("At once").check();
+  const note = async (file) => {
+    await page.locator("#networks").setInputFiles(file);
+    await page.waitForFunction((before) => document.getElementById("networks-note").textContent !== before, notes.at(-1));
+    notes.push(await page.locator("#networks-note").textContent());
+  };
+  const notes = [await page.locator("#networks-note").textContent()];
+  await note(__filename);
+  await note(networks);
+  await page.locator("#player-0").selectOption("network");
+  const players = await page.locator("#players select").evaluateAll((all) => all.map((one) => one.value));
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.evaluate((seed) => newMatch(seed, USUAL_RULES), seed);
+  await page.getByRole("button", { name: "Next deal" }).click({ timeout: 60_000 });
+  await page.waitForFunction(() => now.phase === "deal" && now.deal === 2, null, { timeout: 60_000 });
+  const save = await page.evaluate(() => game.save());
+  await page.close();
+  return { save, notes, players };
+}
+
 (async () => {
   const browser = await chromium.launch();
-  const playOne = (match) => (match.by === "bots" ? playAmongBots : play)(browser, match);
+  const ways = { bots: playAmongBots, networks: playAmongNetworks };
+  const playOne = (match) => (ways[match.by] ?? play)(browser, match);
   const matches = await Promise.all(JSON.parse(process.argv[2]).map(playOne));
   await browser.close();
   console.log(JSON.stringify(matches));

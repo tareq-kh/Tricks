@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Graphs(BaseHTTPRequestHandler):
-    """Hands out the page, the logs and the networks, and nothing else."""
+    """Hands out the page, the logs, the networks and the table to play against them, and nothing else."""
 
     runs = ROOT / "runs"
 
@@ -34,6 +34,9 @@ class Graphs(BaseHTTPRequestHandler):
             self.answer("text/html; charset=utf-8", (ROOT / "graphs.html").read_bytes())
         elif self.path == "/trainings":
             self.answer("application/json", json.dumps(self.trainings()).encode())
+        elif name in self.trainings() and file == "table":
+            # The table takes the networks that lie next to it.
+            self.answer("text/html; charset=utf-8", (ROOT / "trix.html").read_bytes())
         elif name in self.trainings() and file in ("log.txt", "network.trix"):
             path = self.runs / name / file
             if path.exists():

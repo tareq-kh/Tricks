@@ -64,7 +64,7 @@ dd small { display: block; font-size: 13px; font-weight: 400; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--line); }
 figcaption span { display: block; font-size: 13px; }
 .waiting { padding: 48px 0; text-align: center; }
-.after { margin-top: 24px; }
+.after { margin-top: 12px; }
 
 svg { display: block; width: 100%; margin-top: 8px; overflow: visible; outline-offset: 4px; }
 svg text { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -107,6 +107,8 @@ a { color: inherit; }
 </header>
 <main id="main" hidden>
   <dl class="cards tiles" id="tiles"></dl>
+  <p class="after"><a id="play">Play against the newest networks</a> or <a id="download" download>download them</a>.
+    They are saved every five minutes.</p>
 
   <h2>How well the networks play</h2>
   <p>Now and then, a network plays against three others of a kind. If it is as good as they are, it gets 0 points
@@ -126,7 +128,6 @@ a { color: inherit; }
     <summary>The learning error as a table</summary>
     <div class="wide"><table id="error-table"></table></div>
   </details>
-  <p class="after"><a id="download" download>Download the newest networks</a> (saved every five minutes)</p>
 </main>
 <div id="tip" hidden></div>
 
@@ -397,6 +398,7 @@ async function update() {
       show(training);
     }
     document.title = `Training: ${name}`;
+    $("play").href = `${folder}/table`;
     $("download").href = `${folder}/network.trix`;
     const [now, changed] = ["Date", "Last-Modified"].map((header) => new Date(answer.headers.get(header)));
     const quiet = Math.round((now - changed) / 60000);

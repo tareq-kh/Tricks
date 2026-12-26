@@ -351,6 +351,7 @@ select, textarea, input:not([type="checkbox"], [type="radio"]) {
   font-size: 16px;
 }
 textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-monospace, monospace; resize: vertical; }
+::file-selector-button { margin-right: 10px; padding: 2px 10px; border: 1px solid #dcae5a80; border-radius: 6px; background: none; font: inherit; color: inherit; cursor: pointer; }
 .choices { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .note { font-size: 13px; opacity: 0.85; }
 

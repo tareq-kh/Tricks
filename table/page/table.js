@@ -9,7 +9,7 @@ const NAMES = {
   trix: { full: "Trix", short: "Trix", arabic: "تركس" },
 };
 
-const PLAYERS = { person: "Played by you", search: "Search bot", simple: "Rule-based bot" };
+const PLAYERS = { person: "Played by you", network: "Trained networks", search: "Search bot", simple: "Rule-based bot" };
 
 const $ = (id) => document.getElementById(id);
 const signed = (points) => (points < 0 ? `−${-points}` : points > 0 ? `+${points}` : "0");
@@ -110,7 +110,7 @@ function showCards(now, size, { open, trick, can, dealing }) {
   });
 }
 
-/** Marks the move that the search bot would make, and writes on every choice what it expects from it. */
+/** Marks the best move, and writes on every choice the points to expect from it. */
 function showAdvice(advice) {
   for (const choice of document.querySelectorAll("#felt [data-move]")) {
     const move = Number(choice.dataset.move);
@@ -118,7 +118,7 @@ function showAdvice(advice) {
     choice.classList.toggle("hinted", move === advice?.best);
     if (points) choice.dataset.expected = points;
     else delete choice.dataset.expected;
-    choice.title = points ? `The search bot expects ${points}` : "";
+    choice.title = points ? `Expect ${points}` : "";
   }
 }
 

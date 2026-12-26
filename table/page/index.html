@@ -42,7 +42,7 @@
       <svg id="center" viewBox="-10 -10 20 20" aria-hidden="true"><use href="#star" x="-10" y="-10" width="20" height="20"/></svg>
       <div id="cards"></div>
       <div id="bar">
-        <button id="hint" title="What the search bot would do, and the points it expects">Hint</button>
+        <button id="hint" title="What the strongest player here would do, and the points it expects">Hint</button>
         <p id="status"></p>
         <button id="back">Take back</button>
       </div>
@@ -111,7 +111,9 @@
     <fieldset>
       <legend>Players</legend>
       <div id="players"></div>
-      <p class="note">The search bot is the stronger one. A seat that you play shows its cards.</p>
+      <p class="note">The search bot is stronger than the rule-based one. A seat that you play shows its cards.</p>
+      <label class="field"><span>Trained networks</span> <input type="file" id="networks"></label>
+      <p id="networks-note" class="note" role="status"></p>
     </fieldset>
     <div class="buttons"><button value="" class="main">Done</button></div>
   </form>

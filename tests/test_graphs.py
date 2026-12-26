@@ -32,14 +32,14 @@ NEW += " 1:16  STOPPED: the networks now lose against their first version, so so
 
 
 @pytest.fixture
-def graphs(tmp_path):
+def graphs(tmp_path, network_file):
     """The address of the graphs, and the log that they show."""
     for name, age in ("first night", 60), ("second", 0):
         (tmp_path / name).mkdir()
         log = tmp_path / name / "log.txt"
         log.write_text(LOG)
         os.utime(log, (log.stat().st_mtime - age,) * 2)
-    (tmp_path / "second" / "network.trix").write_bytes(b"network")
+    network_file.rename(tmp_path / "second" / "network.trix")
     (tmp_path / "second" / "state").write_bytes(b"state")
     command = [sys.executable, ROOT / "graphs.py", "--runs", tmp_path, "--port", "8100"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as server:
@@ -51,7 +51,8 @@ def test_it_hands_out_logs_and_networks_and_nothing_else(graphs):
     address, log = graphs
     assert json.load(urlopen(f"{address}/trainings")) == ["second", "first night"]
     assert urlopen(f"{address}/first%20night/log.txt").read().decode() == LOG
-    assert urlopen(f"{address}/second/network.trix").read() == b"network"
+    assert urlopen(f"{address}/second/network.trix").read() == (log.parent / "network.trix").read_bytes()
+    assert urlopen(f"{address}/second/table").read() == (ROOT / "trix.html").read_bytes()
     for path in "second/state", "first%20night/network.trix", "third/log.txt", "second/../second/state", "../graphs.py":
         with pytest.raises(HTTPError, match="404"):
             urlopen(f"{address}/{path}")
@@ -94,3 +95,4 @@ def test_the_page_shows_what_the_log_says(graphs):
     assert after["tiles"][2] == "Against rule-based players +120 points a match, wins 41%"
     tip = ["+120", "points a match, give or take 7", "wins 41% of the matches", "older-01.trix", "1:16"]
     assert page["tip"].split("\n") == tip
+    assert page["table"] == {"trained": True, "players": ["person", "network", "network", "network"]}

@@ -9,7 +9,7 @@ const SPEEDS = {
   instant: [0, 0, 0],
 };
 
-// How many deals the search bot plays out before it moves.
+// How many deals the search bot and the trained networks play out before they move.
 const DEALS = 500;
 
 const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false };
@@ -17,7 +17,8 @@ let now; // the match, as the engine describes it
 let run = 0; // goes up whenever the match takes another course, which stops whatever was going on
 let settling = false; // whether the last move is still being shown
 let peeking = false; // whether the last trick is being shown again
-let advice = null; // what the search bot says about this turn, once you have asked for a hint
+let advice = null; // what the strongest player says about this turn, once you have asked for a hint
+let trained = false; // whether there are trained networks. Without them, the search bot plays in their place
 let question = ""; // what the panel says
 let shownDeal = -1; // the deal whose cards were dealt on the screen
 let byKeyboard = false; // whether the last thing pressed was a key
@@ -84,9 +85,12 @@ function statusText() {
 }
 
 /** What the numbers of a hint are. Every contract comes sooner or later, so there only the difference counts. */
-const meaning = () => (now.phase === "choose" || now.phase === "redeal"
-  ? "Points compared with the average player"
-  : "Points you can expect from this deal");
+function meaning() {
+  if (isPlaying() || now.phase === "double") return "Points you can expect from this deal";
+  // The networks also count what the other contracts of this kingdom are worth.
+  const until = trained && now.phase === "choose" ? ", by the end of this kingdom" : "";
+  return `Points compared with the average player${until}`;
+}
 
 /** Lets the others play until a person has to decide or a deal is over. */
 async function carryOn() {
@@ -110,17 +114,18 @@ async function carryOn() {
   }
 }
 
-/** What the computer does for the seat to move. Both bots answer secret questions by the same rules. */
+/** What the computer does for the seat to move. Secret questions get an answer at once from everyone. */
 async function decide(mine) {
   if (now.legal.length === 1) return now.legal[0];
-  return isSecret() || options.players[now.to_move] === "simple" ? game.simpleMove() : think(mine);
+  const player = options.players[now.to_move];
+  return isSecret() || player === "simple" ? game.guess(player === "network") : think(mine, player === "network");
 }
 
-/** What the search bot would do. It thinks in short steps, so that the page stays awake. */
-async function think(mine) {
+/** Thinks ahead, with the networks or as the search bot. It takes short steps, so that the page stays awake. */
+async function think(mine, trained) {
   let best;
   for (let deals = 0; deals < DEALS && mine === run;) {
-    for (const end = performance.now() + 12; deals < DEALS && performance.now() < end; deals += 10) best = game.think(10);
+    for (const end = performance.now() + 12; deals < DEALS && performance.now() < end; deals += 10) best = game.think(10, trained);
     await new Promise((done) => setTimeout(done));
   }
   return best;
@@ -241,11 +246,11 @@ async function choose(move) {
   if (mine === run) carryOn();
 }
 
-/** Asks the search bot about this turn. */
+/** Asks the strongest player about this turn. */
 async function giveHint() {
   const mine = run;
   $("hint").disabled = true;
-  const best = await think(mine);
+  const best = await think(mine, true);
   if (mine !== run) return;
   const points = now.legal.map((move) => [move, signed(Math.round(game.expected(move)))]);
   advice = { best, points: Object.fromEntries(points) };
@@ -328,8 +333,43 @@ function startNewMatch() {
 
 function openSettings() {
   for (const input of document.querySelectorAll("[name=speed]")) input.checked = input.value === options.speed;
-  SEATS.forEach((_, seat) => ($(`player-${seat}`).value = options.players[seat]));
+  showPlayers();
   $("settings-dialog").showModal();
+}
+
+function showPlayers() {
+  SEATS.forEach((_, seat) => ($(`player-${seat}`).value = options.players[seat]));
+  $("networks-note").textContent = trained
+    ? "They are here, and think ahead before every move."
+    : "Choose the file network.trix from your training. Until then, the search bot plays in their place.";
+}
+
+/** Lets the networks in this file play. The first time, they take the seats of the search bots. */
+function welcome(file) {
+  if (!game.learn(file)) return false;
+  trained = true;
+  if (!options.players.includes("network")) {
+    options.players = options.players.map((player) => (player === "search" ? "network" : player));
+  }
+  return true;
+}
+
+async function readNetworks({ target }) {
+  if (!target.files.length) return;
+  const good = welcome(await target.files[0].arrayBuffer());
+  remember();
+  showPlayers();
+  if (!good) $("networks-note").textContent = "This file has no networks for this table.";
+}
+
+/** Takes the networks that lie next to this page. That is how graphs.py shows it. */
+async function fetchNetworks() {
+  try {
+    const answer = await fetch("network.trix");
+    if (!answer.ok) return;
+    $("status").textContent = "The trained networks are on their way …";
+    welcome(await answer.arrayBuffer());
+  } catch { /* a page from the disk may not read other files */ }
 }
 
 function openSave() {
@@ -395,6 +435,7 @@ function listen() {
   $("match-text").addEventListener("focus", () => $("match-text").select());
   $("load").addEventListener("click", loadMatch);
   $("settings").addEventListener("click", openSettings);
+  $("networks").addEventListener("change", readNetworks);
   $("settings-dialog").addEventListener("change", ({ target }) => {
     if (target.name === "speed") options.speed = target.value;
     options.players = SEATS.map((_, seat) => $(`player-${seat}`).value);
@@ -422,6 +463,7 @@ async function begin(kept = {}) {
   } catch { /* the usual settings do */ }
   setSpeed();
   game.start(randomSeed(), USUAL_RULES);
+  await fetchNetworks();
   const match = kept.match ?? recall("trix-match");
   try {
     if (match) game.load(match);

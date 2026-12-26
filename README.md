@@ -10,11 +10,11 @@ Download [trix.html](trix.html) and open it in a browser. This one file is the w
 
 Click a card to play it. Cards you may not play are grey. A click on the empty table makes the others hurry. The buttons do the rest:
 
-- **Hint** shows what the search bot would do and how many points it expects from every choice. **Take back** undoes your last choice.
+- **Hint** shows what the strongest player at hand would do and how many points it expects from every choice. **Take back** undoes your last choice.
 - **Replay deal** starts the same cards again, **Last trick** shows it once more, and **Show hands** opens all four hands.
 - **New match** has the house rules. The same match number always deals the same cards.
 - **Save or load** turns the match into text. `trix.Match.load` in Python reads that text too.
-- **Settings** has the speed of the others, and who plays each seat: you, the search bot or the rule-based player.
+- **Settings** has the speed of the others, and who plays each seat: you, trained networks, the search bot or the rule-based player. The networks come from [your own training](#train-the-networks-overnight).
 
 ## Play a match from Python
 
@@ -112,6 +112,8 @@ It uses all cores of the processor and no graphics card. Most of the time goes i
 `./graphs.py` shows graphs of it in the browser while it goes on. It only reads the log, `runs/night/log.txt`, so it can be started and stopped at any time. Through SSH, it also says how to open the graphs on your own computer. With `--lan`, other devices in your network can open them too.
 
 What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players, three search bots or three copies of its own first version. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. The points should keep growing. When the networks start to lose against their first version instead, something is wrong. Then the training stops, and the log says which network was the best.
+
+The graphs also have a link to the table, where the newest networks take the other three seats. There they think ahead, just like the search bot. On any other computer, open `trix.html` and choose the file `network.trix` in the settings.
 
 In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
 

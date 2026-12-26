@@ -1,4 +1,4 @@
-// The match. The rules and both computer players run in WebAssembly, built from Rust.
+// The match. The rules and the computer players run in WebAssembly, built from Rust.
 
 const CONTRACTS = ["king", "queens", "diamonds", "ltoosh", "trix"];
 
@@ -34,6 +34,13 @@ const game = {
     this.wasm = (await WebAssembly.instantiate(bytes)).instance.exports;
   },
 
+  /** Takes trained networks from their file. False if it is something else. */
+  learn(file) {
+    const start = this.wasm.room(file.byteLength);
+    new Uint8Array(this.wasm.memory.buffer, start, file.byteLength).set(new Uint8Array(file));
+    return Boolean(this.wasm.learn());
+  },
+
   /** Starts a match and replays these moves, given by name. Then the next cards are dealt. */
   start(seed, rules, moves = []) {
     const switches = SWITCHES.reduce((bits, rule, i) => bits | (rules[rule] << i), 0);
@@ -58,17 +65,20 @@ const game = {
     return move >= 0 && Boolean(this.wasm.play(move));
   },
 
-  /** What the rule-based player would do for the seat to move. */
-  simpleMove() {
-    return this.wasm.simple_move();
+  // Two players do the next two things: the trained networks, or the rule-based player if `trained`
+  // is false or there are none.
+
+  /** What this player would do at once for the seat to move. */
+  guess(trained) {
+    return this.wasm.guess(trained);
   },
 
-  /** Lets the search bot play out more deals for the seat to move. Returns what it would do by now. */
-  think(deals) {
-    return this.wasm.think(deals);
+  /** Plays out more deals for the seat to move, with this player in all seats. Returns the best move by now. */
+  think(deals, trained) {
+    return this.wasm.think(deals, trained);
   },
 
-  /** The points that the search bot expects from a legal move, once it has thought. */
+  /** The points to expect from a legal move, after some thinking. */
   expected(move) {
     return this.wasm.expected(move);
   },

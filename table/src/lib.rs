@@ -4,9 +4,10 @@
 //! Everything is visible here. The page decides what to show, and the bots see only their view.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use trix_bots::search::Search;
-use trix_bots::simple;
+use trix_bots::network::Network;
+use trix_bots::search::{self, Guide, Search};
 use trix_engine::cards::{Card, Cards, bit, each};
 use trix_engine::moves::{self, Move};
 use trix_engine::{Contract, DealResult, Match, Rules, shuffle};
@@ -16,18 +17,49 @@ struct Table {
     game: Match,
     /// For every move: who made it, in which deal, and out of how many legal ones.
     turns: Vec<[u32; 3]>,
-    /// What the search bot found out about this turn, if it has started to think.
-    search: Option<Search>,
+    /// What somebody found out about this turn, if they have started to think, and whether it was
+    /// the trained networks.
+    search: Option<(bool, Search)>,
     /// What `look` wrote last.
     text: String,
 }
 
 thread_local! {
     static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
+    /// The trained networks, once the page has some.
+    static NETWORKS: RefCell<Guide> = const { RefCell::new(None) };
+    /// The file with them, until they are read.
+    static FILE: RefCell<Vec<u8>> = const { RefCell::new(vec![]) };
 }
 
 fn with<T>(act: impl FnOnce(&mut Table) -> T) -> T {
     TABLE.with_borrow_mut(|table| act(table.as_mut().expect("`start` comes first")))
+}
+
+/// The trained networks, or nothing for the rule-based player.
+fn guide(trained: bool) -> Guide {
+    NETWORKS.with_borrow(|networks| networks.clone().filter(|_| trained))
+}
+
+/// Makes room for a file with trained networks, and says where it goes.
+#[unsafe(no_mangle)]
+pub extern "C" fn room(length: usize) -> *mut u8 {
+    FILE.with_borrow_mut(|file| {
+        *file = vec![0; length];
+        file.as_mut_ptr()
+    })
+}
+
+/// Reads the file in that room. Says no if it is something else, and keeps the networks from before.
+#[unsafe(no_mangle)]
+pub extern "C" fn learn() -> bool {
+    let networks = Network::new(&FILE.take()).ok().map(Arc::new);
+    let good = networks.is_some();
+    if good {
+        NETWORKS.set(networks);
+        with(|table| table.search = None);
+    }
+    good
 }
 
 /// Starts a match and waits for `deal`.
@@ -77,33 +109,37 @@ pub extern "C" fn play(mv: Move) -> bool {
     })
 }
 
-/// What the rule-based player would do for the seat to move. Someone has to be to move.
+/// What the trained networks or the rule-based player would do at once for the seat to move.
+/// Someone has to be to move.
 #[unsafe(no_mangle)]
-pub extern "C" fn simple_move() -> Move {
+pub extern "C" fn guess(trained: bool) -> Move {
     with(|table| {
         let state = &table.game.state;
-        simple::choose(&table.game.view(state.to_move), state.legal())
+        search::choose(&table.game.view(state.to_move), state.legal(), 0, &guide(trained))
     })
 }
 
-/// Lets the search bot play out this many more deals for the seat to move, and returns what it
-/// would do by now.
+/// Plays out this many more deals for the seat to move, with the trained networks or the
+/// rule-based player in all four seats. Returns the best move by now.
 #[unsafe(no_mangle)]
-pub extern "C" fn think(deals: u32) -> Move {
+pub extern "C" fn think(deals: u32, trained: bool) -> Move {
     with(|table| {
         let state = &table.game.state;
-        let begin = || Search::new(&table.game.view(state.to_move), state.legal(), None);
-        let search = table.search.get_or_insert_with(begin);
+        table.search.take_if(|(before, _)| *before != trained);
+        let (_, search) = table.search.get_or_insert_with(|| {
+            let view = table.game.view(state.to_move);
+            (trained, Search::new(&view, state.legal(), guide(trained)))
+        });
         search.think(deals);
         search.best()
     })
 }
 
-/// The points that the search bot expects from a legal move. `think` comes first.
+/// The points to expect from a legal move. `think` comes first.
 #[unsafe(no_mangle)]
 pub extern "C" fn expected(mv: Move) -> f64 {
     with(|table| {
-        let mut points = table.search.iter().flat_map(Search::points);
+        let mut points = table.search.iter().flat_map(|(_, search)| search.points());
         points.find(|&(other, _)| other == mv).map_or(f64::NAN, |(_, points)| points)
     })
 }

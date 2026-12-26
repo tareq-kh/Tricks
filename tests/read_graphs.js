@@ -29,6 +29,9 @@ function shown() {
   const after = await page.evaluate(shown);
   await page.locator("#exams svg").first().hover();
   const tip = await page.innerText("#tip");
+  await page.getByRole("link", { name: "Play against the newest networks" }).click();
+  await page.waitForFunction(() => typeof now !== "undefined" && now);
+  const table = await page.evaluate(() => ({ trained, players: options.players }));
   await browser.close();
-  console.log(JSON.stringify({ before, after, tip, errors }));
+  console.log(JSON.stringify({ before, after, tip, table, errors }));
 })();
