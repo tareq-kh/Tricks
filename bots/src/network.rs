@@ -31,6 +31,9 @@ pub struct Network {
     /// For every set of contracts: what the owner can still expect from them, compared with the
     /// average player.
     later: [f32; 32],
+    /// Counts the first layer in a slower way, in which its numbers can be as large as they like.
+    /// This is only for `check`, which looks for overflows.
+    pub wide: bool,
 }
 
 /// The layers of one network. Each row belongs to one number of the layer before, except in the
@@ -79,7 +82,7 @@ impl Network {
         let mut weights =
             weights.chunks_exact(2).map(|two| half(u16::from_le_bytes([two[0], two[1]])));
         let parts: Vec<Part> = (0..PARTS).map(|_| Part::read(&mut weights)).collect();
-        Ok(Network { parts, later })
+        Ok(Network { parts, later, wide: false })
     }
 
     /// The best move.
@@ -111,9 +114,14 @@ impl Network {
     ) -> impl Iterator<Item = (Move, f32)> + use<'_> {
         let part = part(view);
         let inputs = inputs(view, history, legal);
-        let layer = memory.follow(&self.parts[part], part, view.seat, inputs);
         let choosing = view.phase == Phase::Choose;
-        self.parts[part].last(layer, legal).map(move |(mv, value)| match choosing {
+        let values: Vec<(Move, f32)> = if self.wide {
+            self.parts[part].last_wide(&self.first(part, &inputs), legal)
+        } else {
+            let layer = memory.follow(&self.parts[part], part, view.seat, inputs);
+            self.parts[part].last(layer, legal).collect()
+        };
+        values.into_iter().map(move |(mv, value)| match choosing {
             true => (mv, value + self.later(legal, mv)),
             false => (mv, value),
         })
@@ -125,6 +133,18 @@ impl Network {
         let mut first = layers.first_bias;
         layers.change(&mut first, &[0; WORDS], inputs);
         layers.last(&first, legal).collect()
+    }
+
+    /// The numbers of the first layer for these inputs, without any overflow.
+    pub fn first(&self, part: usize, inputs: &Inputs) -> [f32; FIRST] {
+        let mut first = self.parts[part].first_bias.map(i32::from);
+        for (rows, word) in self.parts[part].first.chunks_exact(64).zip(inputs) {
+            for bit in each(*word) {
+                let row = first.iter_mut().zip(&rows[usize::from(bit)]);
+                row.for_each(|(number, weight)| *number += i32::from(*weight));
+            }
+        }
+        first.map(|number| number as f32 / STEPS)
     }
 
     /// What the owner can still expect from the other contracts after choosing this one.
@@ -197,6 +217,19 @@ impl Part {
                 }
             }
         }
+    }
+
+    /// The same as `last`, for numbers of any size.
+    fn last_wide(&self, first: &[f32; FIRST], legal: u64) -> Vec<(Move, f32)> {
+        let mut second = self.second_bias;
+        for (number, row) in first.iter().zip(&self.second).filter(|(number, _)| **number > 0.0) {
+            second.iter_mut().zip(row).for_each(|(sum, weight)| *sum += number * weight);
+        }
+        let last = |mv: Move| {
+            let products = second.iter().zip(&self.last[usize::from(mv)]);
+            products.map(|(number, weight)| number.max(0.0) * weight).sum::<f32>()
+        };
+        each(legal).map(|mv| (mv, last(mv) + self.last_bias[usize::from(mv)])).collect()
     }
 
     /// The outputs for the legal moves. Negative numbers in a layer count as zero.
