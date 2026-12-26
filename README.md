@@ -113,7 +113,7 @@ It uses all cores of the processor and no graphics card. Most of the time goes i
 
 What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players, three search bots or three copies of its own first version. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. The points should keep growing. When the networks start to lose against their first version instead, something is wrong. Then the training stops, and the log says which network was the best.
 
-The graphs also have a link to the table, where the newest networks take the other three seats. There they think ahead, just like the search bot. On any other computer, open `trix.html` and choose the file `network.trix` in the settings.
+The graphs also have a link to the table, where the newest networks take the other three seats. There they think ahead like the search bot. They also work out how each of the others plays, like a network or by simple rules, and guess from that what they hold. On any other computer, open `trix.html` and choose the file `network.trix` in the settings.
 
 In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
 

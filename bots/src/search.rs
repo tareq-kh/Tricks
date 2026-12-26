@@ -1,9 +1,11 @@
 //! A player that thinks ahead.
 //!
 //! It deals the cards it cannot see, so that they fit what it knows and explain what the others
-//! did. Then it plays that deal to its end once for each of its moves, with the same guide in all
-//! four seats: the rule-based player or a network. After many such deals, it makes the move that
-//! brought the most points on average.
+//! did. Then it plays that deal to its end once for each of its moves. After many such deals, it
+//! makes the move that brought the most points on average.
+//!
+//! A guide plays these deals: the rule-based player or a network. With a network, the others play
+//! like whichever of the two they have played like so far.
 
 use std::sync::Arc;
 
@@ -78,10 +80,10 @@ impl Search {
         Search {
             view: view.clone(),
             legal,
-            guide,
+            guide: guide.clone(),
             history: History::new(view),
             memory: Memory::default(),
-            belief: Belief::new(view),
+            belief: Belief::new(view, guide),
             candidates: groups.into_iter().map(candidate).collect(),
             deals: 0,
         }
@@ -92,11 +94,13 @@ impl Search {
         let network = self.guide.as_deref();
         let compare = matches!(self.view.phase, Phase::Choose | Phase::Redeal);
         for _ in 0..deals {
-            let start = self.view.state(self.belief.deal());
+            let (hands, networks) = self.belief.deal();
+            let start = self.view.state(hands);
+            let players = networks.map(|is_network| network.filter(|_| is_network));
             let mut first = None;
             for candidate in &mut self.candidates {
                 let mv = lowest(candidate.moves);
-                let end = finish(&[network; 4], start, self.history, &mut self.memory, mv);
+                let end = finish(&players, start, self.history, &mut self.memory, mv);
                 let mut points = f64::from(end[self.view.seat]);
                 if compare {
                     // Everyone has 0 points in a deal that is thrown in, so it counts as average.

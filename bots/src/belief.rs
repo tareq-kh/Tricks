@@ -4,15 +4,42 @@
 //! the others do is a hint: the contract they pick, a queen they do not double, the card they
 //! throw away. [`Belief`] deals the hidden cards so that they fit what is certain, and it comes up
 //! with each deal as often as that deal explains the hints.
+//!
+//! What a hint means depends on who gives it. So it also finds out how each of the others plays:
+//! like the rule-based player or like a network, and how strictly.
 
 use trix_engine::cards::{Card, Cards, bit, each};
 use trix_engine::moves::{self, CHOOSE, Move, PASS};
 use trix_engine::{Contract, Phase, Random, State, View};
 
+use crate::inputs::History;
+use crate::network::Memory;
+use crate::search::Guide;
 use crate::simple;
 
 /// How many steps the walk takes from one deal to the next.
 const STEPS: usize = 10;
+
+/// A way to play.
+struct Kind {
+    /// Whether a network rates the moves. Otherwise, the rule-based player does.
+    network: bool,
+    /// A move that is rated this much worse than the best one is half as likely. A network counts
+    /// in points. For the rule-based player, 1 is a usual difference between two moves.
+    half: f64,
+}
+
+/// The ways to play that the others could have. The strict ones fit players who do not think ahead,
+/// and the loose ones fit those who do. Without a network, everyone counts as the first kind.
+const KINDS: [Kind; 4] = [
+    Kind { network: false, half: 1.0 },
+    Kind { network: false, half: 0.05 },
+    Kind { network: true, half: 0.7 },
+    Kind { network: true, half: 0.1 },
+];
+
+/// How likely something is for each kind of player.
+type Chances = [f64; KINDS.len()];
 
 /// Deals of the hidden cards that explain what the others did.
 ///
@@ -21,6 +48,7 @@ const STEPS: usize = 10;
 /// run, the walk is at every deal as often as it should be.
 pub struct Belief {
     view: View,
+    guide: Guide,
     random: Random,
     dealer: Dealer,
     /// The match just before this deal.
@@ -30,26 +58,36 @@ pub struct Belief {
     choices: Vec<Choice>,
     /// Where the walk is, and how likely the others' choices are with these hands.
     hands: [Cards; 4],
-    likelihood: f64,
+    likelihood: Likelihood,
+}
+
+/// For each player and each kind.
+#[derive(Clone, Copy, Default)]
+struct Likelihood {
+    /// What they did before the first card.
+    opening: [Chances; 4],
+    /// The cards that they chose. This depends on no hidden hand but their own.
+    cards: [Chances; 4],
 }
 
 /// A card that another player chose, and the table just before.
 struct Choice {
+    seat: usize,
     /// Everything except the hands.
     table: State,
+    history: History,
     /// The cards that each player has played since then.
     since: [Cards; 4],
     card: Card,
+    /// What a network remembers from the last hand that it looked at.
+    memory: Memory,
 }
 
 impl Belief {
     /// What the player to move believes. The same view always leads to the same deals.
-    pub fn new(view: &View) -> Belief {
+    pub fn new(view: &View, guide: Guide) -> Belief {
         let mut played = [0; 4];
         view.plays.iter().for_each(|&(seat, card)| played[seat] |= bit(card));
-        let mut random = Random::new([view.hand, played.iter().sum(), view.deal.into()]);
-        let dealer = Dealer::new(view);
-        let hands = dealer.deal(&mut random);
 
         let mut before = State::new(view.rules);
         before.deal = view.deal;
@@ -58,38 +96,65 @@ impl Belief {
         before.used = view.used;
         before.scores = view.scores;
 
-        let view = view.clone();
-        let choices = Vec::new();
-        let mut belief =
-            Belief { view, random, dealer, before, played, choices, hands, likelihood: 0.0 };
+        let mut belief = Belief {
+            view: view.clone(),
+            guide,
+            random: Random::new([view.hand, played.iter().sum(), view.deal.into()]),
+            dealer: Dealer::new(view),
+            before,
+            played,
+            choices: Vec::new(),
+            // The first real deal is new to every player, and likelier than this.
+            hands: [Cards::MAX; 4],
+            likelihood: Likelihood::default(),
+        };
         belief.choices = belief.follow_the_cards();
         // Start at the best of 50 deals, and walk on until it hardly matters where that was.
         for _ in 0..50 {
             let hands = belief.dealer.deal(&mut belief.random);
-            belief.consider(hands, belief.likelihood);
+            belief.consider(hands, belief.likelihood.all());
         }
         (0..100).for_each(|_| belief.step());
         belief
     }
 
-    /// The next deal: all four hands as they could be now.
-    pub fn deal(&mut self) -> [Cards; 4] {
+    /// The next deal: all four hands as they could be now, and who would play them like a network.
+    pub fn deal(&mut self) -> ([Cards; 4], [bool; 4]) {
         (0..STEPS).for_each(|_| self.step());
-        self.hands
+        let networks = std::array::from_fn(|seat| match seat == self.view.seat {
+            true => self.guide.is_some(),
+            false => self.kind(seat).network,
+        });
+        (self.hands, networks)
+    }
+
+    /// How this player could play. Each kind comes up as often as it explains what they did.
+    fn kind(&mut self, seat: usize) -> &'static Kind {
+        let chances = self.likelihood.of(seat);
+        let mut left = self.random.unit() * chances.iter().sum::<f64>();
+        let found = chances.iter().position(|chance| {
+            left -= chance;
+            left < 0.0
+        });
+        &KINDS[found.unwrap_or(0)]
     }
 
     /// Goes through this deal again, card by card, and keeps what the others saw when they chose.
-    fn follow_the_cards(&self) -> Vec<Choice> {
+    fn follow_the_cards(&mut self) -> Vec<Choice> {
         let mut choices = Vec::new();
-        let (_, mut table) = self.opening(&self.hands);
+        let hands = self.dealer.deal(&mut self.random);
+        let (_, mut table) = self.opening(&hands);
+        let mut history = History::default();
         let mut since = self.played;
         for &(seat, card) in &self.view.plays {
             while table.to_move != seat {
                 table.play(PASS).expect("whoever is skipped in Trix has passed");
             }
             if seat != self.view.seat {
-                choices.push(Choice { table, since, card });
+                let memory = Memory::default();
+                choices.push(Choice { seat, table, history, since, card, memory });
             }
+            history.add(&table, card);
             table.play(card).expect("it was legal");
             since[seat] &= !bit(card);
         }
@@ -116,41 +181,56 @@ impl Belief {
             hands[one] ^= given | taken;
             hands[two] ^= given | taken;
         }
-        let limit = self.likelihood * self.random.unit();
+        let limit = self.likelihood.all() * self.random.unit();
         self.consider(hands, limit);
     }
 
     /// Moves to these hands if the others' choices are more likely with them than this limit.
     fn consider(&mut self, hands: [Cards; 4], limit: f64) {
         let likelihood = self.likelihood(&hands, limit);
-        if likelihood > limit {
+        if likelihood.all() > limit {
             (self.hands, self.likelihood) = (hands, likelihood);
         }
     }
 
     /// How likely the others' choices are with these hands. Stops as soon as that is not above the
     /// limit.
-    fn likelihood(&self, hands: &[Cards; 4], limit: f64) -> f64 {
-        let (mut likelihood, _) = self.opening(hands);
-        for choice in &self.choices {
-            if likelihood <= limit {
+    fn likelihood(&mut self, hands: &[Cards; 4], limit: f64) -> Likelihood {
+        let (opening, _) = self.opening(hands);
+        let mut likelihood = Likelihood { opening, cards: self.likelihood.cards };
+        let is_new = |seat: usize| hands[seat] != self.hands[seat];
+        (0..4).filter(|&seat| is_new(seat)).for_each(|seat| likelihood.cards[seat] = CERTAIN);
+        for choice in self.choices.iter_mut().filter(|choice| is_new(choice.seat)) {
+            if likelihood.all() <= limit {
                 break;
             }
             let mut table = choice.table;
             table.hands = join(hands, &choice.since);
-            likelihood *= self.chance(&table, choice.card);
+            let chances =
+                chances(&self.guide, &table, &choice.history, choice.card, &mut choice.memory);
+            multiply(&mut likelihood.cards[choice.seat], &chances);
         }
         likelihood
     }
 
     /// Goes through the contract and the questions before the first card, with these hands.
     /// Returns how likely the others' answers are, and the table after them.
-    fn opening(&self, hands: &[Cards; 4]) -> (f64, State) {
+    fn opening(&self, hands: &[Cards; 4]) -> ([Chances; 4], State) {
         let mut table = self.before;
         table.deal(join(hands, &self.played)).expect("these are all the cards");
-        let mut likelihood = 1.0;
+        // Without a network, there is only one kind of player.
+        let start = match self.guide {
+            Some(_) => CERTAIN,
+            None => std::array::from_fn(|kind| if kind == 0 { 1.0 } else { 0.0 }),
+        };
+        let mut likelihood = [start; 4];
         while let Some(answer) = self.answer(&table) {
-            likelihood *= self.chance(&table, answer);
+            let seat = table.to_move;
+            if seat != self.view.seat {
+                let (history, mut memory) = Default::default();
+                let chances = chances(&self.guide, &table, &history, answer, &mut memory);
+                multiply(&mut likelihood[seat], &chances);
+            }
             table.play(answer).expect("it was legal");
         }
         (likelihood, table)
@@ -175,33 +255,72 @@ impl Belief {
         }
     }
 
-    /// The chance that the player to move does this: the better the rule-based player rates a move,
-    /// the likelier it is.
-    fn chance(&self, table: &State, mv: Move) -> f64 {
-        let legal = table.legal();
-        if table.to_move == self.view.seat || legal.count_ones() == 1 {
-            return 1.0;
-        }
-        // A move that is rated this much worse than the best one is half as likely.
-        let half = match (table.phase, table.contract) {
-            (Phase::Choose, _) => 2.0,
-            (Phase::Redeal | Phase::Double, _) => 0.1,
-            (_, Some(Contract::Trix)) => 0.2,
-            _ => 0.6,
-        };
-        let mut ratings = [0.0; 64];
-        for (mv, rating) in simple::rate(&View::new(table, table.to_move, &[]), legal) {
-            ratings[mv as usize] = rating;
-        }
-        let best = each(legal).map(|mv| ratings[mv as usize]).fold(f64::MIN, f64::max);
-        let weight = |mv: Move| half / (half + best - ratings[mv as usize]);
-        weight(mv) / each(legal).map(weight).sum::<f64>()
-    }
-
     fn any_card(&mut self, hand: Cards) -> Cards {
         let skip = self.random.below(hand.count_ones().into()) as usize;
         bit(each(hand).nth(skip).expect("the hand has this many cards"))
     }
+}
+
+impl Likelihood {
+    /// How likely everything is that this player did.
+    fn of(&self, seat: usize) -> Chances {
+        let mut chances = self.opening[seat];
+        multiply(&mut chances, &self.cards[seat]);
+        chances
+    }
+
+    /// How likely everything is that the others did, whatever kinds of players they are.
+    fn all(&self) -> f64 {
+        (0..4).map(|seat| self.of(seat).iter().sum::<f64>()).product()
+    }
+}
+
+const CERTAIN: Chances = [1.0; KINDS.len()];
+
+fn multiply(chances: &mut Chances, more: &Chances) {
+    chances.iter_mut().zip(more).for_each(|(chance, more)| *chance *= more);
+}
+
+/// The chances that the player to move does this: the better a player of a kind rates a move, the
+/// likelier it is.
+fn chances(
+    guide: &Guide,
+    table: &State,
+    history: &History,
+    mv: Move,
+    memory: &mut Memory,
+) -> Chances {
+    let legal = table.legal();
+    if legal.count_ones() == 1 {
+        return CERTAIN;
+    }
+    let view = View::new(table, table.to_move, &[]);
+    let mut ratings = [[0.0; 64]; 2];
+    // What a usual difference between two moves is, for the rule-based player.
+    let usual = match (table.phase, table.contract) {
+        (Phase::Choose, _) => 2.0,
+        (Phase::Redeal | Phase::Double, _) => 0.1,
+        (_, Some(Contract::Trix)) => 0.2,
+        _ => 0.6,
+    };
+    for (mv, rating) in simple::rate(&view, legal) {
+        ratings[0][usize::from(mv)] = rating / usual;
+    }
+    match guide {
+        // The networks ask the rule-based player about new cards.
+        Some(network) if table.phase != Phase::Redeal => {
+            for (mv, points) in network.values(&view, history, legal, memory) {
+                ratings[1][usize::from(mv)] = points.into();
+            }
+        }
+        _ => ratings[1] = ratings[0],
+    }
+    KINDS.map(|Kind { network, half }| {
+        let ratings = |mv: Move| ratings[usize::from(network)][usize::from(mv)];
+        let best = each(legal).map(ratings).fold(f64::MIN, f64::max);
+        let weight = |mv: Move| half / (half + best - ratings(mv));
+        weight(mv) / each(legal).map(weight).sum::<f64>()
+    })
 }
 
 fn join(hands: &[Cards; 4], more: &[Cards; 4]) -> [Cards; 4] {
@@ -280,10 +399,12 @@ impl Dealer {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     use trix_engine::{Match, Rules};
 
     use super::*;
+    use crate::network::{Network, PARTS, file, weights_per_part};
 
     /// The views of whoever is to move, all through these matches of rule-based players.
     fn views(seeds: std::ops::Range<u64>) -> impl Iterator<Item = View> {
@@ -345,32 +466,85 @@ mod tests {
         assert!(positions > 500, "only {positions}");
     }
 
+    /// A network that has learned nothing, but still likes some moves better than others.
+    fn any_network() -> Guide {
+        let mut random = Random::new([7, 8, 9]);
+        let weights = (0..PARTS * weights_per_part()).map(|_| random.unit() as f32 - 0.5);
+        Some(Arc::new(Network::new(&file(weights, &[0.0; 32])).unwrap()))
+    }
+
     #[test]
     fn choices_are_judged_by_what_each_player_saw() {
-        let mut random = Random::new([4, 5, 6]);
-        let mut kept = 0;
-        for seed in 0..40 {
-            let mut game = Match::new(Some(seed), Rules::default());
-            let mut history: Vec<(State, Move)> = Vec::new();
-            while game.state.phase != Phase::Over {
-                let state = game.state;
-                history
-                    .retain(|(past, _)| (past.deal, past.redeals) == (state.deal, state.redeals));
-                if random.below(8) == 0 {
-                    let belief = Belief::new(&game.view(state.to_move));
-                    let real = history.iter().map(|(past, mv)| belief.chance(past, *mv));
-                    let real: f64 = real.product();
-                    let found = belief.likelihood(&state.hands, 0.0);
-                    assert!((found / real - 1.0).abs() < 1e-9, "{found} {real} {:?}", game.moves);
-                    kept += history.iter().filter(|(past, _)| past.phase == Phase::Redeal).count();
+        for (guide, seeds) in [(None, 0..40), (any_network(), 40..44)] {
+            let mut random = Random::new([4, 5, 6]);
+            let mut kept = 0;
+            for seed in seeds {
+                let mut game = Match::new(Some(seed), Rules::default());
+                let mut past: Vec<(State, History, Move)> = Vec::new();
+                while game.state.phase != Phase::Over {
+                    let (state, view) = (game.state, game.view(game.state.to_move));
+                    past.retain(|(then, ..)| {
+                        (then.deal, then.redeals) == (state.deal, state.redeals)
+                    });
+                    if random.below(8) == 0 {
+                        let mut belief = Belief::new(&view, guide.clone());
+                        let found = belief.likelihood(&state.hands, 0.0);
+                        let mut real = [CERTAIN; 4];
+                        for (then, history, mv) in &past {
+                            let mut memory = Memory::default();
+                            let chances = chances(&guide, then, history, *mv, &mut memory);
+                            multiply(&mut real[then.to_move], &chances);
+                            kept += u32::from(then.phase == Phase::Redeal);
+                        }
+                        let kinds = if guide.is_some() { KINDS.len() } else { 1 };
+                        for seat in (0..4).filter(|&seat| seat != view.seat) {
+                            for (found, real) in found.of(seat).iter().zip(real[seat]).take(kinds) {
+                                assert!(
+                                    (found / real - 1.0).abs() < 1e-9,
+                                    "{found} {real} {view:?}"
+                                );
+                            }
+                        }
+                    }
+                    let skip = random.below(state.legal().count_ones().into()) as usize;
+                    let mv = each(state.legal()).nth(skip).unwrap();
+                    past.push((state, History::new(&view), mv));
+                    game.play(mv).unwrap();
                 }
-                let skip = random.below(state.legal().count_ones().into()) as usize;
-                let mv = each(state.legal()).nth(skip).unwrap();
-                history.push((state, mv));
-                game.play(mv).unwrap();
+            }
+            assert!(kept > 0 || guide.is_some(), "nobody kept a terrible hand");
+        }
+    }
+
+    #[test]
+    fn it_finds_out_who_plays_how() {
+        let network = any_network();
+        // Whether a network plays in each seat.
+        let networks = [false, true, true, false];
+        let (mut right, mut all) = (0, 0);
+        for seed in 0..4 {
+            let mut game = Match::new(Some(seed), Rules::default());
+            while game.state.phase != Phase::Over {
+                let (view, legal) = (game.view(game.state.to_move), game.state.legal());
+                if view.plays.len() == 40 {
+                    let mut belief = Belief::new(&view, network.clone());
+                    for _ in 0..20 {
+                        let (_, found) = belief.deal();
+                        let others = (0..4).filter(|&seat| seat != view.seat);
+                        right += others.filter(|&seat| found[seat] == networks[seat]).count();
+                        all += 3;
+                    }
+                }
+                let guide = network.as_ref().filter(|_| networks[view.seat]);
+                game.play(match guide {
+                    Some(network) => network.choose(&view, legal),
+                    None => simple::choose(&view, legal),
+                })
+                .unwrap();
             }
         }
-        assert!(kept > 0, "nobody kept a terrible hand");
+        let share = right as f64 / f64::from(all);
+        assert!(all > 1000 && share > 0.95, "right in {share:.3} of {all}");
     }
 
     #[test]
@@ -385,11 +559,12 @@ mod tests {
         };
         let (mut walk, mut chance, mut positions) = (0.0, 0.0, 0.0);
         for (view, deals) in small_views(0..40).step_by(80) {
-            let mut belief = Belief::new(&view);
-            let expected = share(deals.iter().map(|hands| belief.likelihood(hands, 0.0)).collect());
+            let mut belief = Belief::new(&view, None);
+            let expected = deals.iter().map(|hands| belief.likelihood(hands, 0.0).all()).collect();
+            let expected = share(expected);
             let mut counts = vec![0.0; deals.len()];
             for _ in 0..500 {
-                let hands = belief.deal();
+                let (hands, _) = belief.deal();
                 counts[deals.iter().position(|deal| *deal == hands).expect("it fits")] += 1.0;
             }
             let counts = share(counts);
