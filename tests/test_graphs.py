@@ -16,9 +16,12 @@ ERRORS = "king 1.592, queens 1.731, diamonds 0.947, ltoosh 0.350, trix 0.684, ch
 # The training was stopped once, went on after the last save, and crashed once.
 LOG = f"""\
  0:00  16 processor threads play and learn.
+ 0:00  The networks have layers of 1024 and 128 numbers.
+ 0:00  They started with what runs/second/network.trix had learned.
  0:03  10.0 million exercises since the start. Error: {ERRORS}
  0:41  EXAM of older-00.trix against three rule-based players: wins 36% of the matches (25% is even), +86 points a match, give or take 7
  0:41  EXAM of older-00.trix against three copies of the first version: wins 25% of the matches (25% is even), +0 points a match, give or take 0
+ 0:42  EXAM of older-00.trix against three strangers: wins 70% of the matches (25% is even), +401 points a match, give or take 6
  0:45  EXAM of older-00.trix against three quick search bots: wins 20% of the matches (25% is even), -28 points a match, give or take 13
  0:52  200.0 million exercises since the start. Error: {ERRORS}
  0:50  16 processor threads play and learn until 9:30.
@@ -76,19 +79,22 @@ def test_the_page_shows_what_the_log_says(graphs):
         "Exercises 238 million 41,100 a second",
         "Against rule-based players +86 points a match, wins 36%",
         "Against copies of the first version 0 points a match, wins 25%",
+        "Against strangers +401 points a match, wins 70%",
         "Against quick search bots −28 points a match, wins 20%",
     ]
-    assert before["charts"][:4] == [
+    assert before["charts"][:5] == [
         "Against three rule-based players: +86 at 0:41, +86 at 0:41",
         "Against three quick search bots: −28 at 0:45, −28 at 0:45",
         "Against three copies of the first version: 0 at 0:41, 0 at 0:41",
+        "Against three strangers: +401 at 0:42, +401 at 0:42",
         "King of Hearts: 1.592 at 0:03, 1.401 at 1:05",
     ]
-    assert (before["dots"], after["dots"]) == ([1, 1, 1], [2, 1, 1])
+    assert (before["dots"], after["dots"]) == ([1, 1, 1, 1], [2, 1, 1, 1])
     assert after["state"].startswith("It has stopped: the networks now lose against their first version, so ")
     assert after["exams"] == [
         ["0:41", "older-00.trix", "rule-based players", "36%", "+86 ± 7"],
         ["0:41", "older-00.trix", "copies of the first version", "25%", "0 ± 0"],
+        ["0:42", "older-00.trix", "strangers", "70%", "+401 ± 6"],
         ["0:45", "older-00.trix", "quick search bots", "20%", "−28 ± 13"],
         ["1:16", "older-01.trix", "rule-based players", "41%", "+120 ± 7"],
     ]

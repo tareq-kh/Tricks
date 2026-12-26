@@ -10,5 +10,6 @@ pub mod network;
 pub mod practice;
 pub mod search;
 pub mod simple;
+pub mod stranger;
 pub mod table;
 pub mod training;

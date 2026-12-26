@@ -2,11 +2,14 @@
 //!
 //! In every deal, one seat belongs to the player who learns. The other three belong to opponents
 //! who stay the same for a while: when all four change at once, they can end up going round in
-//! circles. Now and then, a turn of the learner becomes an exercise: every legal move is tried on
-//! the real cards, and after each one the players play the deal to its end. The points that the
-//! moves brought are what the network should have expected. The cards are the same for every move,
-//! so good or bad luck cancels out. While the deal is played to its end, all players still see
-//! only what their seats may know.
+//! circles. In some deals, they are rule-based players, because networks that only ever meet each
+//! other do worse against other kinds of players.
+//!
+//! Now and then, a turn of the learner becomes an exercise: every legal move is tried on the real
+//! cards, and after each one the players play the deal to its end. The points that the moves
+//! brought are what the network should have expected. The cards are the same for every move, so
+//! good or bad luck cancels out. While the deal is played to its end, all players still see only
+//! what their seats may know.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -52,6 +55,8 @@ pub struct Habits {
     pub random_moves: f64,
     /// How often the opponent is one of the older ones instead of the newest.
     pub older: f64,
+    /// How often it is the rule-based player instead of a network.
+    pub rules: f64,
 }
 
 /// Players who practise in the background until this is dropped.
@@ -162,6 +167,7 @@ pub fn play_match(team: &Team, habits: &Habits, random: &mut Random) -> Vec<(usi
     while game.state.phase != Phase::Over {
         let learner = random.below(4) as usize;
         let opponent = match &team.opponents[..] {
+            _ if random.unit() < habits.rules => None,
             [older @ .., _] if !older.is_empty() && random.unit() < habits.older => {
                 Some(&older[random.below(older.len() as u64) as usize])
             }

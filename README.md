@@ -107,11 +107,23 @@ On a Linux computer with a C compiler:
 
 It fetches Rust into the folder `.tools`, needs no root rights and goes on when you log out. After a stop, the same command goes on from there. `./train.sh 8 second` takes 8 hours and writes to `runs/second`.
 
+The next night can go on from what an earlier one has learned:
+
+```sh
+./train.sh 10 third --start runs/second/network.trix
+```
+
+The new networks can be larger than the old ones. They play the same at first, and then use the additional room. In the first hour or two, they can lose a few points before they get better. The exams against the first version then show how much better they are than the networks they started from.
+
 It uses all cores of the processor and no graphics card. Most of the time goes into playing the practice deals. The networks are small and need few numbers at a time, so the processor learns from these deals on the side. The more cores it has, the more the networks learn in a night.
 
 `./graphs.py` shows graphs of it in the browser while it goes on. It only reads the log, `runs/night/log.txt`, so it can be started and stopped at any time. Through SSH, it also says how to open the graphs on your own computer. With `--lan`, other devices in your network can open them too.
 
-What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players, three search bots or three copies of its own first version. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. The points should keep growing. When the networks start to lose against their first version instead, something is wrong. Then the training stops, and the log says which network was the best.
+What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players, three search bots, three strangers or three copies of its own first version. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. The points should keep growing.
+
+Strangers are amateurs whose habits are drawn at random, with new ones in every match. The networks never practise against them. So this exam shows how they do against people they have never met.
+
+When the networks start to lose against their first version instead, something is wrong. Then the training stops, and the log says which network was the best.
 
 The graphs also have a link to the table, where the newest networks take the other three seats. There they think ahead like the search bot. They also work out how each of the others plays, like a network or by simple rules, and guess from that what they hold. On any other computer, open `trix.html` and choose the file `network.trix` in the settings.
 
@@ -122,6 +134,14 @@ target/release/arena runs/night/network.trix search:200 100
 target/release/arena runs/night/network.trix:100 search:200 100  # thinks ahead
 ```
 
+How much could someone win who knows these networks inside out? To find out, train others that only ever play against them:
+
+```sh
+./train.sh 3 attack --attack runs/night/network.trix
+```
+
+Here, the first version is the network under attack, so the exams against it show what the attackers win. The less that is, the harder it is for anyone to beat three of these networks.
+
 In Python, `trix.Network.load("runs/night/network.trix")` reads it. Give that to `match.bot_move` or `match.expected_points` as `network`. With `deals=100`, it thinks ahead too.
 
 This is how the networks learn:
@@ -129,6 +149,7 @@ This is how the networks learn:
 1. All processor cores play matches. At some turns, every legal move is tried on the real cards, and the deal is played to its end after each one. The points it brings are what the network should have expected. All players still see only what their seats may know.
 2. At first, the rule-based player does all the playing, because it is quick.
 3. Then the networks play themselves, and learn from their own, better and better play. The one who learns meets opponents who stay the same for a while, and some of them are older. Otherwise all four could go round in circles.
+4. In one deal out of five, the opponents are still rule-based players. Networks that only ever meet each other do worse against other kinds of players.
 
 There are six networks: one for each contract, and one that chooses the contract. That one also counts what the contracts that are left are worth. Otherwise it would always take Trix first, the only contract with points to win.
 

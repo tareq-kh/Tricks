@@ -2,21 +2,21 @@
 
 use std::sync::Arc;
 
-use trix_bots::inputs::{History, Inputs, Swap, inputs, swaps};
-use trix_bots::network::{Memory, Network, PARTS, SIZES, weights_per_part};
+use trix_bots::inputs::{History, Inputs, Swap, WORDS, inputs, swaps};
+use trix_bots::network::{Memory, Network, PARTS, Size};
 use trix_bots::practice::{Habits, Team, play_match};
 use trix_bots::{search, simple};
 use trix_engine::cards::{DIAMONDS, HEARTS, bit, each};
 use trix_engine::moves::{CHOOSE, Move, PASS, double};
 use trix_engine::{Contract, Match, Phase, Random, Rules, State, View, shuffle};
 
-/// The file of a network with random weights.
-fn random_file(seed: u64) -> Vec<u8> {
+/// The file of a network of this size with random weights.
+fn random_file(size: Size, seed: u64) -> Vec<u8> {
     let mut random = Random::new([seed, 0, 0]);
     let mut file = b"trixnet1".to_vec();
-    SIZES.iter().for_each(|&size| file.extend((size as u32).to_le_bytes()));
+    size.layers().into_iter().for_each(|size| file.extend((size as u32).to_le_bytes()));
     (0..32).for_each(|_| file.extend((random.unit() as f32).to_le_bytes()));
-    for _ in 0..PARTS * weights_per_part() {
+    for _ in 0..PARTS * size.weights() {
         // 16-bit floats between 1/32 and 1/4, half of them negative.
         let bits = 10 << 10 | random.below(3 << 10) | random.below(2) << 15;
         file.extend((bits as u16).to_le_bytes());
@@ -25,7 +25,7 @@ fn random_file(seed: u64) -> Vec<u8> {
 }
 
 fn random_network(seed: u64) -> Arc<Network> {
-    Arc::new(Network::new(&random_file(seed)).unwrap())
+    Arc::new(Network::new(&random_file(Size::ALL[0], seed)).unwrap())
 }
 
 fn any(legal: u64, random: &mut Random) -> Move {
@@ -34,11 +34,15 @@ fn any(legal: u64, random: &mut Random) -> Move {
 
 #[test]
 fn a_damaged_file_is_refused() {
-    let file = random_file(1);
-    assert!(Network::new(&file).is_ok());
-    assert!(Network::new(&file[..file.len() - 2]).is_err());
-    assert!(Network::new(&[&file[..], &[0, 0]].concat()).is_err());
-    assert!(Network::new(&[b"trixnet0", &file[8..]].concat()).is_err());
+    for size in Size::ALL {
+        let file = random_file(size, 1);
+        assert!(Network::new(&file).is_ok());
+        assert!(Network::new(&file[..file.len() - 2]).is_err());
+        assert!(Network::new(&[&file[..], &[0, 0]].concat()).is_err());
+        assert!(Network::new(&[b"trixnet0", &file[8..]].concat()).is_err());
+        let other = [&file[..12], &[7], &file[13..]].concat();
+        assert!(Network::new(&other).is_err(), "there is no such size");
+    }
     assert!(Network::new(b"").is_err());
 }
 
@@ -118,17 +122,17 @@ fn every_swap_only_moves_things_around() {
             list.sort();
             list
         };
-        assert_eq!(sorted(&inputs), (0..SIZES[0]).collect::<Vec<_>>(), "{suits:?}");
+        assert_eq!(sorted(&inputs), (0..64 * WORDS).collect::<Vec<_>>(), "{suits:?}");
         assert_eq!(sorted(&moves), (0..64).collect::<Vec<_>>(), "{suits:?}");
     }
 }
 
 #[test]
 fn remembering_changes_nothing() {
-    let network = random_network(2);
     let mut random = Random::new([3, 4, 5]);
-    for seed in 0..3 {
-        let mut game = Match::new(Some(seed), Rules::default());
+    for (seed, size) in Size::ALL.into_iter().enumerate() {
+        let network = Network::new(&random_file(size, 2)).unwrap();
+        let mut game = Match::new(Some(seed as u64), Rules::default());
         let (mut memory, mut history, mut deal) = (Memory::default(), History::default(), 0);
         while game.state.phase != Phase::Over {
             let (state, legal) = (game.state, game.state.legal());
@@ -152,15 +156,17 @@ fn remembering_changes_nothing() {
 /// A long training can make the numbers of the first layer very large. They must never flow over.
 #[test]
 fn large_numbers_change_nothing() {
-    let file = random_file(4);
+    let size = Size::ALL[1];
+    let file = random_file(size, 4);
     // The first layer 256 times as large and the second one smaller, which comes to the same. Eight
     // more in the exponent of a 16-bit float.
     let mut loud = file.clone();
-    let (weights, first) = (loud.len() - 2 * PARTS * weights_per_part(), (SIZES[0] + 1) * SIZES[1]);
-    for part in loud[weights..].chunks_exact_mut(2 * weights_per_part()) {
-        for (i, weight) in part.chunks_exact_mut(2).take(first + SIZES[1] * SIZES[2]).enumerate() {
+    let [inputs, first, second, _] = size.layers();
+    let (weights, end) = (loud.len() - 2 * PARTS * size.weights(), (inputs + 1) * first);
+    for part in loud[weights..].chunks_exact_mut(2 * size.weights()) {
+        for (i, weight) in part.chunks_exact_mut(2).take(end + first * second).enumerate() {
             let bits = u16::from_le_bytes([weight[0], weight[1]]);
-            let bits = if i < first { bits + (8 << 10) } else { bits - (8 << 10) };
+            let bits = if i < end { bits + (8 << 10) } else { bits - (8 << 10) };
             weight.copy_from_slice(&bits.to_le_bytes());
         }
     }
@@ -189,7 +195,7 @@ fn large_numbers_change_nothing() {
 #[test]
 fn exercises_tell_what_happens() {
     for learner in [None, Some(random_network(6))] {
-        let habits = Habits { exercises: 1.0, random_moves: 0.0, older: 0.5 };
+        let habits = Habits { exercises: 1.0, random_moves: 0.0, older: 0.5, rules: 0.0 };
         let opponents = learner.iter().chain(&learner).cloned().collect();
         let team = Team { learner: learner.clone(), opponents };
         let exercises = play_match(&team, &habits, &mut Random::new([7, 8, 9]));
@@ -228,6 +234,20 @@ fn exercises_tell_what_happens() {
         assert_eq!(exercises.len(), 0, "every exercise is a turn of this match");
         assert!(checked > 100, "only {checked}");
     }
+}
+
+#[test]
+fn rule_based_players_take_the_place_of_networks() {
+    let exercises = |opponents, rules| {
+        let habits = Habits { exercises: 1.0, random_moves: 0.0, older: 0.0, rules };
+        let team = Team { learner: Some(random_network(10)), opponents };
+        let exercises = play_match(&team, &habits, &mut Random::new([1, 1, 1]));
+        exercises.into_iter().map(|(_, one)| (one.inputs, one.points)).collect::<Vec<_>>()
+    };
+    // Without any network, the opponents are rule-based players anyway.
+    let expected = exercises(vec![], 0.0);
+    assert_eq!(exercises(vec![random_network(11)], 1.0), expected);
+    assert_ne!(exercises(vec![random_network(11)], 0.0), expected);
 }
 
 #[test]

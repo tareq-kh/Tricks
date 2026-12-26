@@ -13,18 +13,21 @@ use trix_engine::{Match, Phase, Random, Rules, View};
 
 use crate::network::Network;
 use crate::search::{self, Guide};
+use crate::stranger::Stranger;
 
 pub enum Player {
     /// Makes any legal move.
     Random,
+    /// Someone else in every match and in every seat.
+    Stranger,
     /// Plays out this many deals per move with this guide.
     Thinker { guide: Guide, deals: u32 },
 }
 
 impl Player {
-    /// Finds a player by name: `random`, `simple`, `search:` with the number of deals it plays out
-    /// per move, or the file of a network. With `:100` after the file, the network thinks ahead
-    /// too, for 100 deals per move.
+    /// Finds a player by name: `random`, `stranger`, `simple`, `search:` with the number of deals it
+    /// plays out per move, or the file of a network. With `:100` after the file, the network thinks
+    /// ahead too, for 100 deals per move.
     pub fn new(name: &str) -> Result<Player, String> {
         let (first, deals) = match name.rsplit_once(':') {
             Some((first, number)) => match number.parse() {
@@ -35,6 +38,7 @@ impl Player {
         };
         match (first, deals) {
             ("random", 0) => Ok(Player::Random),
+            ("stranger", 0) => Ok(Player::Stranger),
             ("simple", 0) | ("search", 1..) => Ok(Player::Thinker { guide: None, deals }),
             _ => {
                 let file = std::fs::read(first).map_err(|error| format!("{first}: {error}"))?;
@@ -44,11 +48,15 @@ impl Player {
         }
     }
 
-    fn choose(&self, view: &View, legal: u64, random: &mut Random) -> Move {
+    /// The match says which stranger it is.
+    fn choose(&self, view: &View, legal: u64, game: u64, random: &mut Random) -> Move {
         match self {
             Player::Random => {
                 let skip = random.below(legal.count_ones().into()) as usize;
                 each(legal).nth(skip).expect("someone has to move")
+            }
+            Player::Stranger => {
+                Stranger::new([game, view.seat as u64, 0]).choose(view, legal, random)
             }
             Player::Thinker { guide, deals } => search::choose(view, legal, *deals, guide),
         }
@@ -127,14 +135,14 @@ fn play(one: &Player, others: &Player, seed: u64, seat: usize) -> Outcome {
         let (view, legal) = (game.view(game.state.to_move), game.state.legal());
         let mv = if view.seat == seat {
             let start = Instant::now();
-            let mv = one.choose(&view, legal, &mut random);
+            let mv = one.choose(&view, legal, seed, &mut random);
             let time = start.elapsed();
             outcome.moves += 1;
             outcome.time += time;
             outcome.longest = outcome.longest.max(time);
             mv
         } else {
-            others.choose(&view, legal, &mut random)
+            others.choose(&view, legal, seed, &mut random)
         };
         game.play(mv).expect("players follow the rules");
     }

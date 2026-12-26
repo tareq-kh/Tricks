@@ -404,7 +404,7 @@ mod tests {
     use trix_engine::{Match, Rules};
 
     use super::*;
-    use crate::network::{Network, PARTS, file, weights_per_part};
+    use crate::network::{Network, PARTS, Size, file};
 
     /// The views of whoever is to move, all through these matches of rule-based players.
     fn views(seeds: std::ops::Range<u64>) -> impl Iterator<Item = View> {
@@ -469,8 +469,9 @@ mod tests {
     /// A network that has learned nothing, but still likes some moves better than others.
     fn any_network() -> Guide {
         let mut random = Random::new([7, 8, 9]);
-        let weights = (0..PARTS * weights_per_part()).map(|_| random.unit() as f32 - 0.5);
-        Some(Arc::new(Network::new(&file(weights, &[0.0; 32])).unwrap()))
+        let size = Size::ALL[0];
+        let weights = (0..PARTS * size.weights()).map(|_| random.unit() as f32 - 0.5);
+        Some(Arc::new(Network::new(&file(size, weights, &[0.0; 32])).unwrap()))
     }
 
     #[test]

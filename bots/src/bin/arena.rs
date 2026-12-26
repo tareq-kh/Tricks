@@ -39,7 +39,7 @@ fn stop(reason: &str) -> ! {
     eprintln!("{reason}");
     eprintln!("Usage: arena <player> <player> <matches>, for example");
     eprintln!("       arena search:200 simple 100");
-    eprintln!("The players are random, simple, search:<deals>, <file of a network> and");
-    eprintln!("<file of a network>:<deals>.");
+    eprintln!("The players are random, stranger, simple, search:<deals>, <file of a network> and");
+    eprintln!("<file of a network>:<deals>. A stranger has other habits in every match.");
     std::process::exit(2);
 }

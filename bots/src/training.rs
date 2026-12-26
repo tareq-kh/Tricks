@@ -13,7 +13,7 @@
 //! `older-NN.trix`, and also has to play against the search bot. The folder also gets the newest
 //! network as `network.trix`, and `state`, which is needed to go on after a stop.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use trix_engine::{Contract, Random};
 
 use crate::arena::{Average, Player, compare};
 use crate::learner::Learner;
-use crate::network::{Network, PARTS, file, weights_per_part};
+use crate::network::{Network, PARTS, Size, file, read};
 use crate::practice::{Exercise, Habits, Practice, Team};
 
 pub struct Settings {
@@ -34,7 +34,15 @@ pub struct Settings {
     /// How long all of it takes.
     pub hours: f64,
     pub threads: usize,
-    /// The share of the time in which the rule-based player plays.
+    /// How large the networks are. A training that goes on after a stop keeps its size.
+    pub size: Size,
+    /// The file of the networks to go on from. Without one, they start with lessons.
+    pub start: Option<PathBuf>,
+    /// Whether they only ever play against those they started from. What they win shows how much
+    /// there is to win for someone who knows them well.
+    pub attack: bool,
+    /// The share of the time in which the rule-based player plays, so that the networks can learn
+    /// from it.
     pub lessons: f64,
     /// How many exercises each network remembers.
     pub room: usize,
@@ -46,11 +54,17 @@ pub struct Settings {
 
 /// How far one step of the learning goes: at the start, when the networks take over and at the end.
 const RATES: [f64; 3] = [3e-3, 1e-3, 3e-5];
+
+/// Networks that go on from older ones begin with smaller steps, so that they forget less.
+const GENTLE: f64 = 3e-4;
 /// How often the opponents change.
 const BLOCKS: f64 = 64.0;
 /// Which of them stay as older opponents.
 const KEEP_EVERY: usize = 4;
-const HABITS: Habits = Habits { exercises: 0.5, random_moves: 0.03, older: 0.3 };
+const HABITS: Habits = Habits { exercises: 0.5, random_moves: 0.03, older: 0.3, rules: 0.2 };
+/// The steps grow to their full size over this many. Before that, a network does not know how
+/// large its slopes usually are, and could forget what it has learned.
+const CAREFUL: f32 = 1000.0;
 /// How many new exercises there have to be before the networks learn again.
 const ENOUGH: usize = 1 << 15;
 /// How often each exercise is used. When there are more than the networks can keep up with, they
@@ -79,15 +93,19 @@ const RULES: Exam =
     Exam { deals: 0, others: Some("simple"), name: "rule-based players", matches: 25 };
 const FIRST: Exam =
     Exam { deals: 0, others: None, name: "copies of the first version", matches: 25 };
+/// Nobody ever practises against these.
+const STRANGERS: Exam = Exam { deals: 0, others: Some("stranger"), name: "strangers", matches: 25 };
 /// The networks that stay have to pass all of these, and those in between only the first two.
-const EXAMS: [Exam; 3] = [
+const EXAMS: [Exam; 4] = [
     RULES,
     FIRST,
+    STRANGERS,
     Exam { deals: 0, others: Some("search:100"), name: "quick search bots", matches: 8 },
 ];
-const LAST_EXAMS: [Exam; 4] = [
+const LAST_EXAMS: [Exam; 5] = [
     RULES,
     FIRST,
+    STRANGERS,
     Exam { deals: 0, others: Some("search:500"), name: "search bots", matches: 12 },
     Exam { deals: 100, others: Some("search:500"), name: "search bots", matches: 12 },
 ];
@@ -96,9 +114,14 @@ const LAST_HOURS: f64 = 0.5;
 /// After this many exams in a row in which the networks lose against their first version, the
 /// training stops.
 const LOSSES: usize = 2;
+/// Networks that go on from earlier ones may be this many points behind them. They take larger
+/// steps again, so they can get a little worse at first.
+const BEHIND: f64 = 50.0;
 /// It also stops when a network is this many points away from what it has learned. Rounding takes
 /// less than one.
 const FAR: f32 = 3.0;
+/// With fewer choices of a contract than these, `later` is the one from before.
+const CHOICES: usize = 1 << 13;
 
 /// Trains until the time is up. The same call goes on after a stop.
 pub fn train(settings: Settings) -> io::Result<()> {
@@ -119,6 +142,8 @@ pub fn train(settings: Settings) -> io::Result<()> {
 struct Training {
     settings: Settings,
     learners: Vec<Learner>,
+    /// From the networks that these go on from, or from before a stop.
+    later: Option<[f32; 32]>,
     /// Networks from earlier in this training, the newest one last.
     older: Vec<Arc<Network>>,
     clock: Clock,
@@ -129,6 +154,8 @@ struct Training {
 struct Watch {
     /// How often they lost in a row.
     losses: usize,
+    /// How many points they may be behind before that is a loss.
+    behind: f64,
     /// The best network that stays, and its points.
     best: (String, f64),
 }
@@ -139,7 +166,8 @@ impl Watch {
         if stays && points.value > self.best.1 {
             self.best = (name, points.value);
         }
-        self.losses = if points.value < -points.margin { self.losses + 1 } else { 0 };
+        let lost = points.value < -self.behind - points.margin;
+        self.losses = if lost { self.losses + 1 } else { 0 };
         let wrong = self.losses >= LOSSES;
         wrong.then(|| "the networks now lose against their first version".to_owned())
     }
@@ -181,32 +209,67 @@ fn hours(seconds: f64) -> String {
 
 impl Training {
     /// Starts from the beginning, or from what a training in the same folder has saved.
-    fn new(settings: Settings) -> io::Result<Training> {
+    fn new(mut settings: Settings) -> io::Result<Training> {
+        let state = settings.folder.join("state");
+        let state = if state.exists() { Some(fs::read(state)?) } else { None };
+        if let Some(state) = &state {
+            let fits = |size: &Size| state.len() == 8 + PARTS * (4 + 16 * size.weights());
+            settings.size = Size::ALL.into_iter().find(fits).ok_or_else(|| {
+                io::Error::other(
+                    "this folder has results from another version, so choose another one",
+                )
+            })?;
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut random = Random::new([now.map_or(0, |time| time.as_nanos() as u64), 0, 0]);
+        let helpers = 1 + settings.threads / 16;
         let new = |(scale, special_suits): (f32, &[u8])| {
-            Learner::new(scale, special_suits, settings.room, random.below(u64::MAX))
+            let seed = random.below(u64::MAX);
+            Learner::new(settings.size, scale, special_suits, settings.room, helpers, seed)
         };
         let learners = PLANS.map(new).into();
         let clock = Clock { start: Instant::now(), before: 0.0 };
-        let mut training = Training { settings, learners, older: vec![], clock, random };
-        if training.settings.folder.join("state").exists() {
-            training.load()?;
+        let older = vec![];
+        let mut training = Training { settings, learners, later: None, older, clock, random };
+        if let Some(state) = state {
+            training.load(&state)?;
+        } else if let Some(start) = training.settings.start.clone() {
+            training.go_on_from(&start).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", start.display()))
+            })?;
         }
         Ok(training)
     }
 
     /// Returns whether all went well.
     fn run(&mut self) -> bool {
-        let Settings { hours, threads, lessons, batch, exams, .. } = self.settings;
+        let Settings { hours, threads, attack, batch, exams, .. } = self.settings;
+        let lessons = if self.settings.start.is_some() { 0.0 } else { self.settings.lessons };
+        let rates = match self.settings.start {
+            Some(_) => [RATES[0], GENTLE, RATES[2]],
+            None => RATES,
+        };
         let total = 3600.0 * if exams { (hours - LAST_HOURS).max(0.0) } else { hours };
         let end = self::hours(total);
         self.clock.say(&format!("{threads} processor threads play and learn until {end}."));
-        let seed = self.random.below(u64::MAX);
-        let practice = Practice::start(threads, seed, HABITS, Team::default());
+        let [_, first, second, _] = self.settings.size.layers();
+        self.clock.say(&format!("The networks have layers of {first} and {second} numbers."));
+        if let Some(start) = &self.settings.start {
+            self.clock.say(&format!("They started with what {} had learned.", start.display()));
+        }
+        // Networks that have learned something play right away.
+        let network = (self.clock.spent() >= lessons * total).then(|| Arc::new(self.network().0));
+        let team = Team { learner: network.clone(), opponents: network.into_iter().collect() };
+        let mut habits = HABITS;
+        if attack {
+            self.clock.say("They only play against these, to find their weaknesses.");
+            habits.rules = 0.0;
+        }
+        let practice = Practice::start(threads, self.random.below(u64::MAX), habits, team);
         let mut opponents = vec![];
         let mut exam: Option<JoinHandle<Score>> = None;
-        let mut watch = Watch { losses: 0, best: ("older-00.trix".to_owned(), 0.0) };
+        let behind = if self.settings.start.is_some() { BEHIND } else { 0.0 };
+        let mut watch = Watch { losses: 0, behind, best: ("older-00.trix".to_owned(), 0.0) };
         let mut problem = None;
         let mut block = None;
         let [mut changed, mut said] = [f64::NEG_INFINITY; 2];
@@ -220,14 +283,6 @@ impl Training {
             if spent >= total || problem.is_some() {
                 break;
             }
-            let new = practice.take(ENOUGH, Duration::from_secs(1));
-            let rate = rate(progress, lessons);
-            std::thread::scope(|scope| {
-                for (learner, exercises) in self.learners.iter_mut().zip(new) {
-                    let steps = (USES * exercises.len()).min(MOST) / batch;
-                    scope.spawn(move || learner.learn(exercises, steps, batch, rate));
-                }
-            });
             if progress > lessons && spent - changed > 10.0 {
                 changed = spent;
                 let (network, file) = self.network();
@@ -261,10 +316,22 @@ impl Training {
                             Score { name, stays, points }
                         }));
                     }
-                    opponents = [&self.older[..], std::slice::from_ref(&network)].concat();
+                    opponents = match attack {
+                        true => vec![self.older[0].clone()],
+                        false => [&self.older[..], std::slice::from_ref(&network)].concat(),
+                    };
                 }
                 practice.change(Team { learner: Some(network), opponents: opponents.clone() });
             }
+            let new = practice.take(ENOUGH, Duration::from_secs(1));
+            let rate = rate(progress, lessons, rates);
+            std::thread::scope(|scope| {
+                for (learner, exercises) in self.learners.iter_mut().zip(new) {
+                    let steps = (USES * exercises.len()).min(MOST) / batch;
+                    let rate = rate * (learner.steps as f32 / CAREFUL).min(1.0);
+                    scope.spawn(move || learner.learn(exercises, steps, batch, rate));
+                }
+            });
             if spent - said > total / 200.0 && self.learners.iter().all(|one| one.seen > 0) {
                 said = spent;
                 self.report();
@@ -308,11 +375,15 @@ impl Training {
     /// The networks as they play now, and their file.
     fn network(&self) -> (Network, Vec<u8>) {
         let build = |later: &[f32; 32]| {
-            let file = file(self.learners.iter().flat_map(Learner::weights), later);
+            let weights = self.learners.iter().flat_map(Learner::weights);
+            let file = file(self.settings.size, weights, later);
             (Network::new(&file).expect("the file is right"), file)
         };
-        let (network, _) = build(&[0.0; 32]);
         let choices = &self.learners[PARTS - 1].exercises;
+        if let Some(later) = self.later.filter(|_| choices.len() < CHOICES) {
+            return build(&later);
+        }
+        let (network, _) = build(&[0.0; 32]);
         build(&later(&network, &choices[..choices.len().min(1 << 15)]))
     }
 
@@ -329,13 +400,23 @@ impl Training {
         self.write("state", &state);
     }
 
-    fn load(&mut self) -> io::Result<()> {
-        let state = fs::read(self.settings.folder.join("state"))?;
-        if state.len() != 8 + PARTS * (4 + 16 * weights_per_part()) {
-            return Err(io::Error::other(
-                "this folder has results from another version, so choose another one",
-            ));
+    /// Starts with what the networks in this file have learned.
+    fn go_on_from(&mut self, start: &Path) -> io::Result<()> {
+        let networks = fs::read(start)?;
+        let (size, later, weights) = read(&networks).map_err(io::Error::other)?;
+        let [ours, theirs] = [self.settings.size, size].map(Size::weights);
+        if ours < theirs {
+            return Err(io::Error::other("these networks are larger than the new ones"));
         }
+        let weights: Vec<f32> = weights.collect();
+        for (learner, weights) in self.learners.iter_mut().zip(weights.chunks_exact(theirs)) {
+            learner.go_on_from(size, weights);
+        }
+        self.later = Some(later);
+        Ok(())
+    }
+
+    fn load(&mut self, state: &[u8]) -> io::Result<()> {
         let (spent, mut rest) = state.split_at(8);
         self.clock.before = f64::from_le_bytes(spent.try_into().expect("eight bytes"));
         for learner in &mut self.learners {
@@ -351,6 +432,8 @@ impl Training {
                 rest = after;
             }
         }
+        let newest = fs::read(self.name("network.trix")).unwrap_or_default();
+        self.later = read(&newest).ok().map(|(_, later, _)| later);
         while let Ok(file) = fs::read(self.name(&format!("older-{:02}.trix", self.older.len()))) {
             self.older.push(Arc::new(Network::new(&file).map_err(io::Error::other)?));
         }
@@ -376,11 +459,11 @@ fn names() -> impl Iterator<Item = &'static str> {
     Contract::ALL.into_iter().map(Contract::name).chain(["choice"])
 }
 
-fn rate(progress: f64, lessons: f64) -> f32 {
+fn rate(progress: f64, lessons: f64, rates: [f64; 3]) -> f32 {
     let between = |from: f64, to: f64, share: f64| from * (to / from).powf(share);
     let rate = match progress < lessons {
-        true => between(RATES[0], RATES[1], progress / lessons),
-        false => between(RATES[1], RATES[2], (progress - lessons) / (1.0 - lessons)),
+        true => between(rates[0], rates[1], progress / lessons),
+        false => between(rates[1], rates[2], (progress - lessons) / (1.0 - lessons)),
     };
     rate as f32
 }
@@ -453,22 +536,23 @@ fn later(network: &Network, choices: &[Exercise]) -> [f32; 32] {
 mod tests {
     use super::*;
     use crate::inputs::WORDS;
-    use crate::network::{FIRST, SECOND, SIZES};
 
     /// A network that knows one thing: King brings 30 points with the 2 of clubs, and costs 30
     /// without it. Everything else brings 5.
     #[test]
     fn contracts_for_later_have_a_value() {
-        let mut weights = vec![0.0; PARTS * weights_per_part()];
-        let choice = (PARTS - 1) * weights_per_part();
+        let size = Size::ALL[0];
+        let [inputs, first, second, moves] = size.layers();
+        let mut weights = vec![0.0; PARTS * size.weights()];
+        let choice = (PARTS - 1) * size.weights();
         weights[choice] = 1.0;
-        weights[choice + (SIZES[0] + 1) * FIRST] = 1.0;
-        let last = choice + (SIZES[0] + 1) * FIRST + (FIRST + 1) * SECOND;
-        weights[last + usize::from(CHOOSE) * SECOND] = 60.0;
+        weights[choice + (inputs + 1) * first] = 1.0;
+        let last = choice + (inputs + 1) * first + (first + 1) * second;
+        weights[last + usize::from(CHOOSE) * second] = 60.0;
         for (contract, points) in [-30.0, 5.0, 5.0, 5.0, 5.0].into_iter().enumerate() {
-            weights[last + 64 * SECOND + usize::from(CHOOSE) + contract] = points;
+            weights[last + moves * second + usize::from(CHOOSE) + contract] = points;
         }
-        let network = Network::new(&file(weights.into_iter(), &[0.0; 32])).unwrap();
+        let network = Network::new(&file(size, weights.into_iter(), &[0.0; 32])).unwrap();
         let choices = [0, 1, 0, 1].map(|clubs| {
             let mut points = [5; 64];
             points[usize::from(CHOOSE)] = 60 * clubs as i16 - 30;
@@ -489,8 +573,8 @@ mod tests {
 
     #[test]
     fn it_stops_when_the_networks_get_worse() {
-        let heard = |exams: &[(f64, bool)]| {
-            let mut watch = Watch { losses: 0, best: ("older-00.trix".to_owned(), 0.0) };
+        let heard = |behind: f64, exams: &[(f64, bool)]| {
+            let mut watch = Watch { losses: 0, behind, best: ("older-00.trix".to_owned(), 0.0) };
             let stop = exams.iter().enumerate().position(|(i, &(value, stays))| {
                 let points = Average { value, margin: 7.0 };
                 watch.hear(Score { name: format!("exam {i}"), stays, points }).is_some()
@@ -498,20 +582,23 @@ mod tests {
             (stop, watch.best.0)
         };
         let best = |name: &str| name.to_owned();
-        assert_eq!(heard(&[(0.0, true), (30.0, false), (25.0, true)]), (None, best("exam 2")));
+        assert_eq!(heard(0.0, &[(0.0, true), (30.0, false), (25.0, true)]), (None, best("exam 2")));
         // It is no loss if it could be bad luck.
-        assert_eq!(heard(&[(-6.0, true), (-5.0, true)]), (None, best("older-00.trix")));
-        assert_eq!(heard(&[(-9.0, true), (3.0, true), (-9.0, true)]), (None, best("exam 1")));
-        assert_eq!(
-            heard(&[(20.0, true), (-20.0, false), (-60.0, true)]),
-            (Some(2), best("exam 0"))
-        );
+        assert_eq!(heard(0.0, &[(-6.0, true), (-5.0, true)]), (None, best("older-00.trix")));
+        assert_eq!(heard(0.0, &[(-9.0, true), (3.0, true), (-9.0, true)]), (None, best("exam 1")));
+        let worse = [(20.0, true), (-20.0, false), (-60.0, true)];
+        assert_eq!(heard(0.0, &worse), (Some(2), best("exam 0")));
+        // Networks that go on from good ones have more time.
+        assert_eq!(heard(50.0, &worse), (None, best("exam 0")));
+        assert_eq!(heard(50.0, &[(-60.0, true), (-58.0, true)]), (Some(1), best("older-00.trix")));
     }
 
     #[test]
     fn the_steps_get_smaller() {
-        let rates: Vec<f32> = (0..=100).map(|i| rate(f64::from(i) / 100.0, 0.2)).collect();
+        let rates: Vec<f32> = (0..=100).map(|i| rate(f64::from(i) / 100.0, 0.2, RATES)).collect();
         assert!(rates.windows(2).all(|pair| pair[0] > pair[1]));
         assert!([rates[0], rates[20], rates[100]] == RATES.map(|rate| rate as f32));
+        // Networks that go on from older ones have no lessons.
+        assert!(rate(0.0, 0.0, [RATES[0], GENTLE, RATES[2]]) == GENTLE as f32);
     }
 }

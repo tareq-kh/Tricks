@@ -52,7 +52,7 @@ nohup setsid bash -c "$keep_going" train target/release/train "$folder" --hours 
 echo $! >"$folder/pid"
 sleep 5
 if ! running; then
-    tail -n 10 "$log"
+    tail -n 20 "$log"
     echo "It has stopped. The lines above should say why."
     exit 1
 fi
