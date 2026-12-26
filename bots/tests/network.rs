@@ -149,6 +149,41 @@ fn remembering_changes_nothing() {
     }
 }
 
+/// A long training can make the numbers of the first layer very large. They must never flow over.
+#[test]
+fn large_numbers_change_nothing() {
+    let file = random_file(4);
+    // The first layer 256 times as large and the second one smaller, which comes to the same. Eight
+    // more in the exponent of a 16-bit float.
+    let mut loud = file.clone();
+    let (weights, first) = (loud.len() - 2 * PARTS * weights_per_part(), (SIZES[0] + 1) * SIZES[1]);
+    for part in loud[weights..].chunks_exact_mut(2 * weights_per_part()) {
+        for (i, weight) in part.chunks_exact_mut(2).take(first + SIZES[1] * SIZES[2]).enumerate() {
+            let bits = u16::from_le_bytes([weight[0], weight[1]]);
+            let bits = if i < first { bits + (8 << 10) } else { bits - (8 << 10) };
+            weight.copy_from_slice(&bits.to_le_bytes());
+        }
+    }
+    let networks = [file, loud].map(|file| Network::new(&file).unwrap());
+    let mut game = Match::new(Some(8), Rules::default());
+    let mut random = Random::new([8, 8, 8]);
+    let mut memories = [const { None }; 2].map(|empty: Option<Memory>| empty.unwrap_or_default());
+    let (mut history, mut deal) = (History::default(), 0);
+    while game.state.phase != Phase::Over {
+        if game.state.deal != deal {
+            (history, deal) = (History::default(), game.state.deal);
+        }
+        let (view, legal) = (game.view(game.state.to_move), game.state.legal());
+        let [quiet, loud] = [0, 1].map(|i: usize| -> Vec<(Move, f32)> {
+            networks[i].values(&view, &history, legal, &mut memories[i]).collect()
+        });
+        assert_eq!(quiet, loud);
+        let mv = any(legal, &mut random);
+        history.add(&game.state, mv);
+        game.play(mv).unwrap();
+    }
+}
+
 /// Without random moves, everyone goes on in the same way after an exercise. So the move they
 /// make must have brought exactly what they get at the end of the deal.
 #[test]

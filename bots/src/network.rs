@@ -19,9 +19,10 @@ pub const PARTS: usize = 6;
 pub const FIRST: usize = 512;
 pub const SECOND: usize = 64;
 
-/// The first layer counts in steps of 1/1024. So it stays exact, and takes half the memory. Its
-/// numbers have room up to 32, and trained networks stay far below that.
-const STEPS: f32 = 1024.0;
+/// The first layer counts in small steps, with 16 bits for each number. So it stays exact, and
+/// takes half the memory. This is how many steps a number can be away from zero, at most. That
+/// leaves room for the rounding of all weights.
+const MOST: f32 = 31_000.0;
 
 /// The start of every file, with the version of the inputs.
 const MAGIC: &[u8; 8] = b"trixnet1";
@@ -31,17 +32,15 @@ pub struct Network {
     /// For every set of contracts: what the owner can still expect from them, compared with the
     /// average player.
     later: [f32; 32],
-    /// Counts the first layer in a slower way, in which its numbers can be as large as they like.
-    /// This is only for `check`, which looks for overflows.
-    pub wide: bool,
 }
 
 /// The layers of one network. Each row belongs to one number of the layer before, except in the
 /// last layer, where each row belongs to one move.
 struct Part {
-    /// In `STEPS`.
+    /// In steps. Each number of the first layer has its own size of a step.
     first: Vec<[i16; FIRST]>,
     first_bias: [i16; FIRST],
+    /// For one step of each number.
     second: Vec<[f32; SECOND]>,
     second_bias: [f32; SECOND],
     last: Vec<[f32; SECOND]>,
@@ -82,7 +81,7 @@ impl Network {
         let mut weights =
             weights.chunks_exact(2).map(|two| half(u16::from_le_bytes([two[0], two[1]])));
         let parts: Vec<Part> = (0..PARTS).map(|_| Part::read(&mut weights)).collect();
-        Ok(Network { parts, later, wide: false })
+        Ok(Network { parts, later })
     }
 
     /// The best move.
@@ -114,14 +113,9 @@ impl Network {
     ) -> impl Iterator<Item = (Move, f32)> + use<'_> {
         let part = part(view);
         let inputs = inputs(view, history, legal);
+        let layer = memory.follow(&self.parts[part], part, view.seat, inputs);
         let choosing = view.phase == Phase::Choose;
-        let values: Vec<(Move, f32)> = if self.wide {
-            self.parts[part].last_wide(&self.first(part, &inputs), legal)
-        } else {
-            let layer = memory.follow(&self.parts[part], part, view.seat, inputs);
-            self.parts[part].last(layer, legal).collect()
-        };
-        values.into_iter().map(move |(mv, value)| match choosing {
+        self.parts[part].last(layer, legal).map(move |(mv, value)| match choosing {
             true => (mv, value + self.later(legal, mv)),
             false => (mv, value),
         })
@@ -133,18 +127,6 @@ impl Network {
         let mut first = layers.first_bias;
         layers.change(&mut first, &[0; WORDS], inputs);
         layers.last(&first, legal).collect()
-    }
-
-    /// The numbers of the first layer for these inputs, without any overflow.
-    pub fn first(&self, part: usize, inputs: &Inputs) -> [f32; FIRST] {
-        let mut first = self.parts[part].first_bias.map(i32::from);
-        for (rows, word) in self.parts[part].first.chunks_exact(64).zip(inputs) {
-            for bit in each(*word) {
-                let row = first.iter_mut().zip(&rows[usize::from(bit)]);
-                row.for_each(|(number, weight)| *number += i32::from(*weight));
-            }
-        }
-        first.map(|number| number as f32 / STEPS)
     }
 
     /// What the owner can still expect from the other contracts after choosing this one.
@@ -195,11 +177,22 @@ impl Part {
         fn row<const N: usize>(weights: &mut impl Iterator<Item = f32>) -> [f32; N] {
             std::array::from_fn(|_| weights.next().expect("the size of the file is right"))
         }
-        let steps = |weight: f32| (weight * STEPS).round() as i16;
+        let first: Vec<[f32; FIRST]> = (0..=SIZES[0]).map(|_| row(weights)).collect();
+        // How far each number can get from zero, whatever the inputs are.
+        let farthest: [f32; FIRST] = std::array::from_fn(|i| {
+            let up: f32 = first.iter().map(|row| row[i].max(0.0)).sum();
+            let down: f32 = first.iter().map(|row| row[i].min(0.0)).sum();
+            up.max(-down).max(f32::MIN_POSITIVE)
+        });
+        let in_steps = |row: &[f32; FIRST]| {
+            std::array::from_fn(|i| (row[i] / farthest[i] * MOST).round() as i16)
+        };
         Part {
-            first: (0..SIZES[0]).map(|_| row(weights).map(steps)).collect(),
-            first_bias: row(weights).map(steps),
-            second: (0..FIRST).map(|_| row(weights)).collect(),
+            first: first[..SIZES[0]].iter().map(in_steps).collect(),
+            first_bias: in_steps(&first[SIZES[0]]),
+            second: farthest
+                .map(|far| row(weights).map(|weight: f32| weight * (far / MOST)))
+                .into(),
             second_bias: row(weights),
             last: (0..64).map(|_| row(weights)).collect(),
             last_bias: row(weights),
@@ -219,19 +212,6 @@ impl Part {
         }
     }
 
-    /// The same as `last`, for numbers of any size.
-    fn last_wide(&self, first: &[f32; FIRST], legal: u64) -> Vec<(Move, f32)> {
-        let mut second = self.second_bias;
-        for (number, row) in first.iter().zip(&self.second).filter(|(number, _)| **number > 0.0) {
-            second.iter_mut().zip(row).for_each(|(sum, weight)| *sum += number * weight);
-        }
-        let last = |mv: Move| {
-            let products = second.iter().zip(&self.last[usize::from(mv)]);
-            products.map(|(number, weight)| number.max(0.0) * weight).sum::<f32>()
-        };
-        each(legal).map(|mv| (mv, last(mv) + self.last_bias[usize::from(mv)])).collect()
-    }
-
     /// The outputs for the legal moves. Negative numbers in a layer count as zero.
     fn last(
         &self,
@@ -247,7 +227,7 @@ impl Part {
                 count += 1;
             }
         }
-        let numbers = first.map(|number| f32::from(number) / STEPS);
+        let numbers = first.map(f32::from);
         let mut second = self.second_bias;
         // Four rows at a time are faster.
         let (fours, rest) = rows[..count].as_chunks::<4>();
