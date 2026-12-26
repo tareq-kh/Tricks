@@ -111,7 +111,9 @@ It uses all cores of the processor and no graphics card. Most of the time goes i
 
 `./graphs.py` shows graphs of it in the browser while it goes on. It only reads the log, `runs/night/log.txt`, so it can be started and stopped at any time. Through SSH, it also says how to open the graphs on your own computer. With `--lan`, other devices in your network can open them too.
 
-What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players or three search bots. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
+What counts are the exams, the lines with EXAM in the log: a network sits down with three rule-based players, three search bots or three copies of its own first version. If it is as good as they are, it wins 25% of the matches and gets 0 points on average. The points should keep growing. When the networks start to lose against their first version instead, something is wrong. Then the training stops, and the log says which network was the best.
+
+In the end, `runs/night/network.trix` has the trained networks. This lets them play against any other player:
 
 ```sh
 target/release/arena runs/night/network.trix search:200 100

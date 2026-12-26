@@ -8,9 +8,10 @@
 //! the same for a while. Some of them are older. And the steps of the learning get smaller and
 //! smaller.
 //!
-//! Now and then a network is kept as `older-NN.trix` and has to pass an exam against the search
-//! bot. The folder also gets the newest network as `network.trix`, and `state`, which is needed to
-//! go on after a stop.
+//! The networks have to pass an exam every few minutes. When they start to lose against their own
+//! first version, something is wrong, and the training stops. Now and then a network is kept as
+//! `older-NN.trix`, and also has to play against the search bot. The folder also gets the newest
+//! network as `network.trix`, and `state`, which is needed to go on after a stop.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use trix_engine::cards::each;
 use trix_engine::moves::CHOOSE;
 use trix_engine::{Contract, Random};
 
-use crate::arena::{Player, compare};
+use crate::arena::{Average, Player, compare};
 use crate::learner::Learner;
 use crate::network::{Network, PARTS, file, weights_per_part};
 use crate::practice::{Exercise, Habits, Practice, Team};
@@ -67,33 +68,49 @@ const PLANS: [(f32, &[u8]); PARTS] =
 struct Exam {
     /// How many deals the network thinks ahead.
     deals: u32,
-    others: &'static str,
+    /// Without a name, it is the first version of the network in this training.
+    others: Option<&'static str>,
     name: &'static str,
     /// How many matches there are for each thread. Each one is played from all four seats.
     matches: usize,
 }
 
-const RULES: Exam = Exam { deals: 0, others: "simple", name: "rule-based players", matches: 25 };
-const EXAMS: [Exam; 2] =
-    [RULES, Exam { deals: 0, others: "search:100", name: "quick search bots", matches: 8 }];
-const LAST_EXAMS: [Exam; 3] = [
+const RULES: Exam =
+    Exam { deals: 0, others: Some("simple"), name: "rule-based players", matches: 25 };
+const FIRST: Exam =
+    Exam { deals: 0, others: None, name: "copies of the first version", matches: 25 };
+/// The networks that stay have to pass all of these, and those in between only the first two.
+const EXAMS: [Exam; 3] = [
     RULES,
-    Exam { deals: 0, others: "search:500", name: "search bots", matches: 12 },
-    Exam { deals: 100, others: "search:500", name: "search bots", matches: 12 },
+    FIRST,
+    Exam { deals: 0, others: Some("search:100"), name: "quick search bots", matches: 8 },
+];
+const LAST_EXAMS: [Exam; 4] = [
+    RULES,
+    FIRST,
+    Exam { deals: 0, others: Some("search:500"), name: "search bots", matches: 12 },
+    Exam { deals: 100, others: Some("search:500"), name: "search bots", matches: 12 },
 ];
 /// What the last exams take, about.
 const LAST_HOURS: f64 = 0.5;
-const TIME_BETWEEN_EXAMS: f64 = 1800.0;
+/// After this many exams in a row in which the networks lose against their first version, the
+/// training stops.
+const LOSSES: usize = 2;
+/// It also stops when a network is this many points away from what it has learned. Rounding takes
+/// less than one.
+const FAR: f32 = 3.0;
 
 /// Trains until the time is up. The same call goes on after a stop.
 pub fn train(settings: Settings) -> io::Result<()> {
     fs::create_dir_all(&settings.folder)?;
     let mut training = Training::new(settings)?;
-    training.run();
-    if training.settings.exams {
+    let went_well = training.run();
+    if went_well && training.settings.exams {
         training.clock.say("The last exams take about half an hour.");
         let network = Arc::new(training.network().0);
-        examine("network.trix", &network, &LAST_EXAMS, training.settings.threads, training.clock);
+        let first = training.older.first().unwrap_or(&network);
+        let threads = training.settings.threads;
+        examine("network.trix", &network, first, &LAST_EXAMS, threads, training.clock);
         training.clock.say("Done.");
     }
     Ok(())
@@ -106,6 +123,34 @@ struct Training {
     older: Vec<Arc<Network>>,
     clock: Clock,
     random: Random,
+}
+
+/// Watches how the networks do against their first version, which should get easier and easier.
+struct Watch {
+    /// How often they lost in a row.
+    losses: usize,
+    /// The best network that stays, and its points.
+    best: (String, f64),
+}
+
+impl Watch {
+    /// Takes the result of an exam. Returns what is wrong with the training, if anything.
+    fn hear(&mut self, Score { name, stays, points }: Score) -> Option<String> {
+        if stays && points.value > self.best.1 {
+            self.best = (name, points.value);
+        }
+        self.losses = if points.value < -points.margin { self.losses + 1 } else { 0 };
+        let wrong = self.losses >= LOSSES;
+        wrong.then(|| "the networks now lose against their first version".to_owned())
+    }
+}
+
+/// How a network did against its first version.
+struct Score {
+    name: String,
+    /// Whether it is one of those that stay.
+    stays: bool,
+    points: Average,
 }
 
 /// Says how long the training has taken, including the time before a stop.
@@ -151,7 +196,8 @@ impl Training {
         Ok(training)
     }
 
-    fn run(&mut self) {
+    /// Returns whether all went well.
+    fn run(&mut self) -> bool {
         let Settings { hours, threads, lessons, batch, exams, .. } = self.settings;
         let total = 3600.0 * if exams { (hours - LAST_HOURS).max(0.0) } else { hours };
         let end = self::hours(total);
@@ -159,14 +205,19 @@ impl Training {
         let seed = self.random.below(u64::MAX);
         let practice = Practice::start(threads, seed, HABITS, Team::default());
         let mut opponents = vec![];
-        let mut exam: Option<JoinHandle<()>> = None;
+        let mut exam: Option<JoinHandle<Score>> = None;
+        let mut watch = Watch { losses: 0, best: ("older-00.trix".to_owned(), 0.0) };
+        let mut problem = None;
         let mut block = None;
-        let [mut changed, mut said, mut examined] = [f64::NEG_INFINITY; 3];
+        let [mut changed, mut said] = [f64::NEG_INFINITY; 2];
         let mut saved = self.clock.spent();
         loop {
             let spent = self.clock.spent();
             let progress = spent / total;
-            if spent >= total {
+            if let Some(exam) = exam.take_if(|exam| exam.is_finished()) {
+                problem = watch.hear(exam.join().expect("the exam goes through"));
+            }
+            if spent >= total || problem.is_some() {
                 break;
             }
             let new = practice.take(ENOUGH, Duration::from_secs(1));
@@ -184,17 +235,31 @@ impl Training {
                 let now = (progress * BLOCKS) as usize;
                 if block != Some(now) {
                     block = Some(now);
-                    if now >= self.older.len() * KEEP_EVERY {
-                        let name = format!("older-{:02}.trix", self.older.len());
+                    for (part, (name, learner)) in names().zip(&self.learners).enumerate() {
+                        let some = &learner.exercises[..learner.exercises.len().min(200)];
+                        let distance = learner.distance(part, &network, some);
+                        if distance > FAR {
+                            problem = Some(format!(
+                                "the {name} network plays {distance:.1} points away from what it \
+                                 has learned"
+                            ));
+                        }
+                    }
+                    let stays = now >= self.older.len() * KEEP_EVERY;
+                    let mut name = "network.trix".to_owned();
+                    if stays {
+                        name = format!("older-{:02}.trix", self.older.len());
                         self.write(&name, &file);
                         self.older.push(network.clone());
-                        let busy = exam.as_ref().is_some_and(|exam| !exam.is_finished());
-                        if exams && spent - examined > TIME_BETWEEN_EXAMS && !busy {
-                            examined = spent;
-                            let (clock, network) = (self.clock, network.clone());
-                            let work = move || examine(&name, &network, &EXAMS, threads, clock);
-                            exam = Some(std::thread::spawn(work));
-                        }
+                    }
+                    if exams && exam.is_none() {
+                        let (clock, network) = (self.clock, network.clone());
+                        let first = self.older[0].clone();
+                        let exams = if stays { &EXAMS[..] } else { &EXAMS[..2] };
+                        exam = Some(std::thread::spawn(move || {
+                            let points = examine(&name, &network, &first, exams, threads, clock);
+                            Score { name, stays, points }
+                        }));
                     }
                     opponents = [&self.older[..], std::slice::from_ref(&network)].concat();
                 }
@@ -210,17 +275,31 @@ impl Training {
             }
         }
         if let Some(exam) = exam {
-            exam.join().expect("the exam goes through");
+            let score = exam.join().expect("the exam goes through");
+            problem = problem.or(watch.hear(score));
         }
         self.save();
-        let file = self.settings.folder.join("network.trix");
-        self.clock.say(&format!("The training is over. The network is in {}", file.display()));
+        let file = self.name("network.trix");
+        let Some(problem) = problem else {
+            self.clock.say(&format!("The training is over. The network is in {}", file.display()));
+            return true;
+        };
+        let (best, _) = watch.best;
+        if let Ok(network) = fs::read(self.name(&best)) {
+            self.write("network.trix", &network);
+        }
+        self.clock.say(&format!(
+            "STOPPED: {problem}, so something is wrong with this training. The best network was \
+             {best}. It is now also in {}",
+            file.display()
+        ));
+        false
     }
 
     fn report(&self) {
         let seen: usize = self.learners.iter().map(|learner| learner.seen).sum();
-        let names = Contract::ALL.into_iter().map(Contract::name).chain(["choice"]);
-        let wrong = names.zip(&self.learners).map(|(name, one)| format!("{name} {:.3}", one.wrong));
+        let wrong = names().zip(&self.learners);
+        let wrong = wrong.map(|(name, one)| format!("{name} {:.3}", one.wrong));
         let wrong = wrong.collect::<Vec<_>>().join(", ");
         let millions = seen as f64 / 1e6;
         self.clock.say(&format!("{millions:.1} million exercises since the start. Error: {wrong}"));
@@ -292,6 +371,11 @@ impl Training {
     }
 }
 
+/// What the networks are called in the log.
+fn names() -> impl Iterator<Item = &'static str> {
+    Contract::ALL.into_iter().map(Contract::name).chain(["choice"])
+}
+
 fn rate(progress: f64, lessons: f64) -> f32 {
     let between = |from: f64, to: f64, share: f64| from * (to / from).powf(share);
     let rate = match progress < lessons {
@@ -301,12 +385,27 @@ fn rate(progress: f64, lessons: f64) -> f32 {
     rate as f32
 }
 
-/// Lets a network play against three others of a kind and says how it did.
-fn examine(name: &str, network: &Arc<Network>, exams: &[Exam], threads: usize, clock: Clock) {
+/// Lets a network play against three others of a kind and says how it did. Returns its points
+/// against the first version.
+fn examine(
+    name: &str,
+    network: &Arc<Network>,
+    first: &Arc<Network>,
+    exams: &[Exam],
+    threads: usize,
+    clock: Clock,
+) -> Average {
+    let mut against_first = Average { value: 0.0, margin: 0.0 };
     for exam in exams {
         let player = Player::Thinker { guide: Some(network.clone()), deals: exam.deals };
-        let others = Player::new(exam.others).expect("there is such a player");
+        let others = match exam.others {
+            Some(others) => Player::new(others).expect("there is such a player"),
+            None => Player::Thinker { guide: Some(first.clone()), deals: 0 },
+        };
         let report = compare(&player, &others, (exam.matches * threads) as u64);
+        if exam.others.is_none() {
+            against_first = report.points;
+        }
         let ahead = if exam.deals > 0 { " while thinking ahead" } else { "" };
         clock.say(&format!(
             "EXAM of {name}{ahead} against three {}: wins {:.0}% of the matches (25% is even), \
@@ -314,6 +413,7 @@ fn examine(name: &str, network: &Arc<Network>, exams: &[Exam], threads: usize, c
             exam.name, report.wins.value, report.points.value, report.points.margin
         ));
     }
+    against_first
 }
 
 /// What the owner can expect from every set of contracts, compared with the average player.
@@ -385,6 +485,27 @@ mod tests {
         assert_eq!(later[0b00011], (30.0 + 5.0) / 2.0 + (5.0 + 0.0) / 2.0);
         // The longer the owner can wait for a good hand, the better.
         assert_eq!(later[0b00111], (30.0 + 10.0) / 2.0 + (5.0 + later[0b00011]) / 2.0);
+    }
+
+    #[test]
+    fn it_stops_when_the_networks_get_worse() {
+        let heard = |exams: &[(f64, bool)]| {
+            let mut watch = Watch { losses: 0, best: ("older-00.trix".to_owned(), 0.0) };
+            let stop = exams.iter().enumerate().position(|(i, &(value, stays))| {
+                let points = Average { value, margin: 7.0 };
+                watch.hear(Score { name: format!("exam {i}"), stays, points }).is_some()
+            });
+            (stop, watch.best.0)
+        };
+        let best = |name: &str| name.to_owned();
+        assert_eq!(heard(&[(0.0, true), (30.0, false), (25.0, true)]), (None, best("exam 2")));
+        // It is no loss if it could be bad luck.
+        assert_eq!(heard(&[(-6.0, true), (-5.0, true)]), (None, best("older-00.trix")));
+        assert_eq!(heard(&[(-9.0, true), (3.0, true), (-9.0, true)]), (None, best("exam 1")));
+        assert_eq!(
+            heard(&[(20.0, true), (-20.0, false), (-60.0, true)]),
+            (Some(2), best("exam 0"))
+        );
     }
 
     #[test]

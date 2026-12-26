@@ -18,6 +18,7 @@ LOG = f"""\
  0:00  16 processor threads play and learn.
  0:03  10.0 million exercises since the start. Error: {ERRORS}
  0:41  EXAM of older-00.trix against three rule-based players: wins 36% of the matches (25% is even), +86 points a match, give or take 7
+ 0:41  EXAM of older-00.trix against three copies of the first version: wins 25% of the matches (25% is even), +0 points a match, give or take 0
  0:45  EXAM of older-00.trix against three quick search bots: wins 20% of the matches (25% is even), -28 points a match, give or take 13
  0:52  200.0 million exercises since the start. Error: {ERRORS}
  0:50  16 processor threads play and learn until 9:30.
@@ -27,6 +28,7 @@ It has crashed. It goes on in a minute from what was saved.
  1:05  37.0 million exercises since the start. Error: {ERRORS.replace("1.592", "1.401")}
 """
 NEW = " 1:16  EXAM of older-01.trix against three rule-based players: wins 41% of the matches (25% is even), +120 points a match, give or take 7\n"
+NEW += " 1:16  STOPPED: the networks now lose against their first version, so something is wrong\n"
 
 
 @pytest.fixture
@@ -72,16 +74,20 @@ def test_the_page_shows_what_the_log_says(graphs):
         "Time 1:05 of 9:30 hours, and then the last exams",
         "Exercises 238 million 41,100 a second",
         "Against rule-based players +86 points a match, wins 36%",
+        "Against copies of the first version 0 points a match, wins 25%",
         "Against quick search bots −28 points a match, wins 20%",
     ]
-    assert before["charts"][:3] == [
+    assert before["charts"][:4] == [
         "Against three rule-based players: +86 at 0:41, +86 at 0:41",
         "Against three quick search bots: −28 at 0:45, −28 at 0:45",
+        "Against three copies of the first version: 0 at 0:41, 0 at 0:41",
         "King of Hearts: 1.592 at 0:03, 1.401 at 1:05",
     ]
-    assert (before["dots"], after["dots"]) == ([1, 1], [2, 1])
+    assert (before["dots"], after["dots"]) == ([1, 1, 1], [2, 1, 1])
+    assert after["state"].startswith("It has stopped: the networks now lose against their first version, so ")
     assert after["exams"] == [
         ["0:41", "older-00.trix", "rule-based players", "36%", "+86 ± 7"],
+        ["0:41", "older-00.trix", "copies of the first version", "25%", "0 ± 0"],
         ["0:45", "older-00.trix", "quick search bots", "20%", "−28 ± 13"],
         ["1:16", "older-01.trix", "rule-based players", "41%", "+120 ± 7"],
     ]

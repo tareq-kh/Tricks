@@ -7,7 +7,7 @@ use trix_engine::Random;
 use trix_engine::cards::each;
 
 use crate::inputs::{Swap, swaps};
-use crate::network::{FIRST, SECOND, SIZES, add_product, weights_per_part};
+use crate::network::{FIRST, Network, SECOND, SIZES, add_product, weights_per_part};
 use crate::practice::Exercise;
 
 /// How many exercises go through the layers together, so that the weights of common inputs have to
@@ -140,6 +140,24 @@ impl Learner {
             *weight -= rate * *mean / ((*square / known).sqrt() + 1e-8);
             *average += new * (*weight - *average);
         }
+    }
+
+    /// How far this network is from what its learner means, in points and over these exercises.
+    /// More than one or two would mean that it does not play what it has learned.
+    pub fn distance(&self, part: usize, network: &Network, exercises: &[Exercise]) -> f32 {
+        let same = self.swaps.iter().find(|swap| swap.suits == [0, 1, 2, 3]).expect("no change");
+        let answered = |exercise: &Exercise| {
+            let mut points = [0; 64];
+            for (mv, guess) in network.guess(part, &exercise.inputs, exercise.legal) {
+                points[usize::from(mv)] = guess.round() as i16;
+            }
+            Exercise { points, ..exercise.clone() }
+        };
+        let answers: Vec<_> = exercises.iter().map(answered).collect();
+        let turns: Vec<_> = answers.iter().map(|exercise| (exercise, same)).collect();
+        let mut slopes = vec![0.0; self.average.len()];
+        let wrong = learn_from(&self.average, &turns, self.scale, &mut slopes);
+        (wrong / turns.len().max(1) as f32).sqrt() * self.scale
     }
 
     /// The averaged weights, for points instead of scaled ones.
@@ -281,7 +299,7 @@ impl LayersMut<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::{Network, file};
+    use crate::network::file;
     use crate::practice::{Habits, Team, play_match};
 
     /// Exercises of the rule-based player for this network.
@@ -335,20 +353,18 @@ mod tests {
             learner.learn(vec![], 1, 1024, 1e-3);
             assert!(learner.wrong < 0.7 * before, "{before} to {}", learner.wrong);
 
-            let weights: Vec<f32> = (0..6).flat_map(|_| learner.weights()).collect();
-            let network = Network::new(&file(weights.into_iter(), &[0.0; 32])).unwrap();
-            let swaps = swaps();
-            let same = swaps.iter().find(|swap| swap.suits == [0, 1, 2, 3]).unwrap();
+            let network = |learner: &Learner| {
+                let weights: Vec<f32> = (0..6).flat_map(|_| learner.weights()).collect();
+                Network::new(&file(weights.into_iter(), &[0.0; 32])).unwrap()
+            };
+            let right = network(&learner);
             for exercise in &exercises[..50] {
-                // Points that are exactly right leave no error.
-                let mut exercise = exercise.clone();
-                for (mv, points) in network.guess(part, &exercise.inputs, exercise.legal) {
-                    exercise.points[usize::from(mv)] = points.round() as i16;
-                }
-                let mut slopes = vec![0.0; learner.average.len()];
-                let wrong = learn_from(&learner.average, &[(&exercise, same)], scale, &mut slopes);
-                assert!(wrong.sqrt() * scale < 0.6, "{wrong}");
+                let distance = learner.distance(part, &right, std::slice::from_ref(exercise));
+                assert!(distance < 0.6, "{distance} points");
             }
+            let before = Learner::new(scale, &[], 1000, 7);
+            let distance = learner.distance(part, &network(&before), &exercises[..50]);
+            assert!(distance > 3.0, "only {distance} points from a network that knows nothing");
         }
     }
 }

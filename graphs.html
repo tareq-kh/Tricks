@@ -141,6 +141,7 @@ const PARTS = {
 };
 const RULES = "rule-based players";
 const QUICK = "quick search bots";
+const FIRST = "copies of the first version";
 /** What the search bot itself gets against three rule-based players. */
 const SEARCH_BOT = 253;
 
@@ -184,6 +185,8 @@ function read(log) {
       training.exams.push({ time, who, ahead, others, wins: +wins, points: +points, margin: +margin });
     } else if (text.startsWith("The training is over")) {
       training.state = "The training is over.";
+    } else if (text.startsWith("STOPPED: ")) {
+      training.state = `It has stopped: ${text.slice(9)}.`;
     } else if (text.startsWith("The last exams")) {
       training.state = "The last exams are running.";
     } else if (text === "Done.") {
@@ -344,9 +347,12 @@ function show(training) {
   first.about = "Points a match, by hours of training. The band is the margin of error.";
   const second = { points: against(QUICK), goals: [level] };
   second.about = "The same against bots that play out 100 imagined deals before each move.";
+  const third = { points: against(FIRST), goals: [even] };
+  third.about = "The same against copies of itself from the time when it started to play. This should keep growing.";
   charts($("exams"), [
     { ...large, ...first, title: `Against three ${RULES}` },
     { ...large, ...second, title: `Against three ${QUICK}` },
+    { ...large, ...third, title: `Against three ${FIRST}` },
   ]);
   const digits = (value) => String(+value.toFixed(3));
   const small = { about: "", until, waiting: "Nothing learned yet.", height: 150, show: digits };
