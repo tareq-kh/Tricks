@@ -250,6 +250,10 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; pa
 #status { flex: 0 1 auto; padding: 0 4px; font-size: 16px; font-weight: 500; text-align: center; text-shadow: 0 1px 2px #0008; }
 #bar button { flex: none; }
 
+/* Until the match is there, only what the page is waiting for shows. */
+#felt.waiting > :not(#bar), .waiting #bar button { display: none; }
+.waiting #bar { top: 44%; }
+
 /* Questions and results in the middle of the table. */
 #panel {
   position: absolute;
@@ -365,6 +369,7 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
 ::file-selector-button { margin-right: 10px; padding: 2px 10px; border: 1px solid #dcae5a80; border-radius: 6px; background: none; font: inherit; color: inherit; cursor: pointer; }
 .choices { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .note { font-size: 13px; opacity: 0.85; }
+dialog p + p { margin-top: 10px; }
 
 /* Fingers need larger buttons than a mouse. */
 @media (pointer: coarse) {
@@ -550,7 +555,7 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
 
 <main>
   <section id="frame" aria-label="Table">
-    <div id="felt">
+    <div id="felt" class="waiting">
       <div id="slots"></div>
       <div id="plaque" hidden><b lang="ar"></b><b class="english"></b><span></span></div>
       <p id="progress"></p>
@@ -558,7 +563,7 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
       <div id="cards"></div>
       <div id="bar">
         <button id="hint" title="What the strongest player here would do, and the points it expects">Hint</button>
-        <p id="status"></p>
+        <p id="status">One moment …</p>
         <button id="back">Take back</button>
       </div>
       <div id="panel" hidden></div>
@@ -630,7 +635,21 @@ textarea { width: 100%; max-width: none; margin-top: 10px; font: 14px/1.4 ui-mon
       <label class="field"><span>Trained networks</span> <input type="file" id="networks"></label>
       <p id="networks-note" class="note" role="status"></p>
     </fieldset>
+    <fieldset id="sending" hidden>
+      <legend>Your matches</legend>
+      <p><span id="sending-now"></span> <button type="button" id="ask-again">Change</button></p>
+    </fieldset>
     <div class="buttons"><button value="" class="main">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="send-dialog" aria-labelledby="send-title">
+  <form method="dialog">
+    <h2 id="send-title">Can you beat the AI?</h2>
+    <p>It learned Trix by playing against itself, and has hardly met any people yet. With your matches it can get better.</p>
+    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
+    <label class="field"><span>Your name, if you like</span> <input id="send-name" maxlength="30" autocomplete="off"></label>
+    <div class="buttons"><button value="yes" class="main" autofocus>Send my matches</button><button value="no">Don't send</button></div>
   </form>
 </dialog>
 
@@ -1157,6 +1176,60 @@ function showNotebook(now) {
   }
   write($("totals").querySelectorAll("td"), now.scores);
 }
+// Sends the matches that people play online to whoever runs the table, if they agree to it.
+
+// Where the matches go. Only the page online has such a place: see vercel.json.
+const MATCHES = document.documentElement.dataset.matches;
+
+// What only this match has: the name under which it is kept, what the person used that a real table
+// does not offer, and how many moves had been made when it last arrived.
+let record = { id: "", aids: [], arrived: 0 };
+
+function startRecord(...aids) {
+  if (!MATCHES) return;
+  if (options.openHands) aids.push("hands");
+  record = { id: crypto.randomUUID(), aids, arrived: 0 };
+}
+
+function noteAid(aid) {
+  if (!record.aids.includes(aid)) record.aids.push(aid);
+}
+
+/** Asks whether the matches may be sent. Without an answer, nothing changes. */
+async function askToSend() {
+  const dialog = $("send-dialog");
+  $("send-name").value = options.name;
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise((done) => dialog.addEventListener("close", done, { once: true }));
+  if (dialog.returnValue) options.sends = dialog.returnValue === "yes";
+  options.name = $("send-name").value.trim();
+  remember();
+  showSending();
+}
+
+function showSending() {
+  $("sending").hidden = !MATCHES;
+  $("sending-now").textContent = options.sends ? "Your matches are sent, to improve the AI." : "Your matches are not sent.";
+}
+
+/** Sends the match after every kingdom. The newest one takes the place of what was there before. */
+async function sendMatch() {
+  if (!MATCHES || !options.sends || now.deal % 5 || record.arrived === now.moves.length) return;
+  const { id, aids } = record;
+  const made = now.moves.length;
+  const players = options.players.map((player) => (player === "network" && !trained ? "search" : player));
+  const body = JSON.stringify({ id, name: options.name, aids, players, network: version, ...JSON.parse(game.save()) });
+  for (const seconds of [2, 10, 0]) {
+    const answer = await fetch(MATCHES, { method: "POST", body, keepalive: true }).catch(() => null);
+    if (record.id !== id) return;
+    if (answer?.ok) {
+      record.arrived = made;
+      return remember();
+    }
+    await new Promise((done) => setTimeout(done, 1000 * seconds));
+  }
+}
 // How the match runs: the other players' turns, your clicks, the questions and the buttons.
 
 // For each speed, in milliseconds: how long a player thinks, how long a full trick or a spoken word
@@ -1172,13 +1245,14 @@ const SPEEDS = {
 // longer than their patience, in milliseconds, they move with fewer.
 const THINKING = { most: 500, least: 100, patience: 1000 };
 
-const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false };
+const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false, name: "" };
 let now; // the match, as the engine describes it
 let run = 0; // goes up whenever the match takes another course, which stops whatever was going on
 let settling = false; // whether the last move is still being shown
 let peeking = false; // whether the last trick is being shown again
 let advice = null; // what the strongest player says about this turn, once you have asked for a hint
 let trained = false; // whether there are trained networks. Without them, the search bot plays in their place
+let version = ""; // which networks these are, as the server calls them
 let question = ""; // what the panel says
 let shownDeal = -1; // the deal whose cards were dealt on the screen
 let byKeyboard = false; // whether the last thing pressed was a key
@@ -1260,7 +1334,10 @@ async function carryOn() {
   now = game.look();
   for (;;) {
     render();
-    if (isOver()) return;
+    if (isOver()) {
+      sendMatch();
+      return;
+    }
     if (isPerson(now.to_move) && !mustPass()) {
       // A clicked card is gone, and the focus with it. Someone at the keyboard needs it back.
       if (byKeyboard) document.querySelector("#panel [data-move]:enabled, .card.can")?.focus({ preventScroll: true });
@@ -1413,6 +1490,7 @@ async function choose(move) {
 async function giveHint() {
   const mine = run;
   $("hint").disabled = true;
+  noteAid("hint");
   const best = await think(mine, true);
   if (mine !== run) return;
   const points = now.legal.map((move) => [move, signed(Math.round(game.expected(move)))]);
@@ -1425,7 +1503,9 @@ async function giveHint() {
 const lastChoice = () => now.turns.findLastIndex(([seat, , choices]) => isPerson(seat) && choices > 1);
 
 /** Goes back to when this many moves had been made. */
-function goBack(count) {
+function goBack(count, aid) {
+  noteAid(aid);
+  record.arrived = 0;
   game.start(game.seed, game.rules, now.moves.slice(0, count));
   remember();
   carryOn();
@@ -1434,7 +1514,7 @@ function goBack(count) {
 function replayDeal() {
   const done = isOver() ? now.deal - 1 : now.deal;
   const first = (deal) => now.turns.findIndex((turn) => turn[1] === deal);
-  goBack(first(done) >= 0 ? first(done) : first(done - 1));
+  goBack(first(done) >= 0 ? first(done) : first(done - 1), "replay");
 }
 
 /** Shows the last trick again for a moment, or until the next click. */
@@ -1448,8 +1528,9 @@ function peek() {
   render();
 }
 
-function newMatch(seed, rules) {
+function newMatch(seed, rules, ...aids) {
   game.start(seed, rules);
+  startRecord(...aids);
   shownDeal = -1;
   remember();
   carryOn();
@@ -1462,6 +1543,7 @@ function remember() {
   try {
     localStorage.setItem("trix-match", game.save());
     localStorage.setItem("trix-options", JSON.stringify(options));
+    if (MATCHES) localStorage.setItem("trix-record", JSON.stringify(record));
   } catch { /* then a reload starts a new match */ }
 }
 
@@ -1491,12 +1573,14 @@ function startNewMatch() {
   const rules = Object.fromEntries(SWITCHES.map((rule) => [rule, $(`rule-${rule}`).checked]));
   rules.contract_order = $("rule-order").value ? $("rule-order").value.split(",") : null;
   const seed = Number($("seed").value.replace(/\D/g, ""));
-  newMatch(seed > 0 && Number.isSafeInteger(seed) ? seed : randomSeed(), { ...USUAL_RULES, ...rules });
+  const isChosen = seed > 0 && Number.isSafeInteger(seed);
+  newMatch(isChosen ? seed : randomSeed(), { ...USUAL_RULES, ...rules }, ...(isChosen ? ["number"] : []));
 }
 
 function openSettings() {
   for (const input of document.querySelectorAll("[name=speed]")) input.checked = input.value === options.speed;
   showPlayers();
+  showSending();
   $("settings-dialog").showModal();
 }
 
@@ -1539,6 +1623,7 @@ async function fetchNetworks() {
     if (!answer.ok) return;
     $("status").textContent = "The trained networks are on their way …";
     await welcome(await answer.arrayBuffer());
+    version = answer.headers.get("etag") ?? "";
   } catch { /* a page from the disk may not read other files */ }
 }
 
@@ -1568,6 +1653,7 @@ function loadMatch() {
     return;
   }
   $("save-dialog").close();
+  startRecord("loaded");
   remember();
   carryOn();
 }
@@ -1590,11 +1676,12 @@ function listen() {
     }
   });
   $("hint").addEventListener("click", giveHint);
-  $("back").addEventListener("click", () => goBack(lastChoice()));
+  $("back").addEventListener("click", () => goBack(lastChoice(), "back"));
   $("replay").addEventListener("click", replayDeal);
   $("last").addEventListener("click", peek);
   $("open-hands").addEventListener("click", () => {
     options.openHands = !options.openHands;
+    noteAid("hands");
     remember();
     render();
   });
@@ -1606,6 +1693,7 @@ function listen() {
   $("load").addEventListener("click", loadMatch);
   $("settings").addEventListener("click", openSettings);
   $("networks").addEventListener("change", readNetworks);
+  $("ask-again").addEventListener("click", askToSend);
   $("settings-dialog").addEventListener("change", ({ target }) => {
     if (target.name === "speed") options.speed = target.value;
     options.players = SEATS.map((_, seat) => $(`player-${seat}`).value);
@@ -1633,11 +1721,20 @@ async function begin(kept = {}) {
   } catch { /* the usual settings do */ }
   setSpeed();
   game.start(randomSeed(), USUAL_RULES);
+  startRecord();
+  // There is time to answer while the networks are on their way.
+  const asked = MATCHES && options.sends === undefined && askToSend();
   await fetchNetworks();
   const match = kept.match ?? recall("trix-match");
   try {
-    if (match) game.load(match);
+    if (match) {
+      game.load(match);
+      startRecord("loaded");
+      record = JSON.parse(recall("trix-record")) ?? record;
+    }
   } catch { /* a match that cannot be read any more: play the new one */ }
+  await asked;
+  $("felt").classList.remove("waiting");
   listen();
   window.claude?.hot?.snapshot(() => ({ match: game.save(), options }));
   carryOn();

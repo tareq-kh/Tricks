@@ -13,13 +13,14 @@ const SPEEDS = {
 // longer than their patience, in milliseconds, they move with fewer.
 const THINKING = { most: 500, least: 100, patience: 1000 };
 
-const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false };
+const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false, name: "" };
 let now; // the match, as the engine describes it
 let run = 0; // goes up whenever the match takes another course, which stops whatever was going on
 let settling = false; // whether the last move is still being shown
 let peeking = false; // whether the last trick is being shown again
 let advice = null; // what the strongest player says about this turn, once you have asked for a hint
 let trained = false; // whether there are trained networks. Without them, the search bot plays in their place
+let version = ""; // which networks these are, as the server calls them
 let question = ""; // what the panel says
 let shownDeal = -1; // the deal whose cards were dealt on the screen
 let byKeyboard = false; // whether the last thing pressed was a key
@@ -101,7 +102,10 @@ async function carryOn() {
   now = game.look();
   for (;;) {
     render();
-    if (isOver()) return;
+    if (isOver()) {
+      sendMatch();
+      return;
+    }
     if (isPerson(now.to_move) && !mustPass()) {
       // A clicked card is gone, and the focus with it. Someone at the keyboard needs it back.
       if (byKeyboard) document.querySelector("#panel [data-move]:enabled, .card.can")?.focus({ preventScroll: true });
@@ -254,6 +258,7 @@ async function choose(move) {
 async function giveHint() {
   const mine = run;
   $("hint").disabled = true;
+  noteAid("hint");
   const best = await think(mine, true);
   if (mine !== run) return;
   const points = now.legal.map((move) => [move, signed(Math.round(game.expected(move)))]);
@@ -266,7 +271,9 @@ async function giveHint() {
 const lastChoice = () => now.turns.findLastIndex(([seat, , choices]) => isPerson(seat) && choices > 1);
 
 /** Goes back to when this many moves had been made. */
-function goBack(count) {
+function goBack(count, aid) {
+  noteAid(aid);
+  record.arrived = 0;
   game.start(game.seed, game.rules, now.moves.slice(0, count));
   remember();
   carryOn();
@@ -275,7 +282,7 @@ function goBack(count) {
 function replayDeal() {
   const done = isOver() ? now.deal - 1 : now.deal;
   const first = (deal) => now.turns.findIndex((turn) => turn[1] === deal);
-  goBack(first(done) >= 0 ? first(done) : first(done - 1));
+  goBack(first(done) >= 0 ? first(done) : first(done - 1), "replay");
 }
 
 /** Shows the last trick again for a moment, or until the next click. */
@@ -289,8 +296,9 @@ function peek() {
   render();
 }
 
-function newMatch(seed, rules) {
+function newMatch(seed, rules, ...aids) {
   game.start(seed, rules);
+  startRecord(...aids);
   shownDeal = -1;
   remember();
   carryOn();
@@ -303,6 +311,7 @@ function remember() {
   try {
     localStorage.setItem("trix-match", game.save());
     localStorage.setItem("trix-options", JSON.stringify(options));
+    if (MATCHES) localStorage.setItem("trix-record", JSON.stringify(record));
   } catch { /* then a reload starts a new match */ }
 }
 
@@ -332,12 +341,14 @@ function startNewMatch() {
   const rules = Object.fromEntries(SWITCHES.map((rule) => [rule, $(`rule-${rule}`).checked]));
   rules.contract_order = $("rule-order").value ? $("rule-order").value.split(",") : null;
   const seed = Number($("seed").value.replace(/\D/g, ""));
-  newMatch(seed > 0 && Number.isSafeInteger(seed) ? seed : randomSeed(), { ...USUAL_RULES, ...rules });
+  const isChosen = seed > 0 && Number.isSafeInteger(seed);
+  newMatch(isChosen ? seed : randomSeed(), { ...USUAL_RULES, ...rules }, ...(isChosen ? ["number"] : []));
 }
 
 function openSettings() {
   for (const input of document.querySelectorAll("[name=speed]")) input.checked = input.value === options.speed;
   showPlayers();
+  showSending();
   $("settings-dialog").showModal();
 }
 
@@ -380,6 +391,7 @@ async function fetchNetworks() {
     if (!answer.ok) return;
     $("status").textContent = "The trained networks are on their way …";
     await welcome(await answer.arrayBuffer());
+    version = answer.headers.get("etag") ?? "";
   } catch { /* a page from the disk may not read other files */ }
 }
 
@@ -409,6 +421,7 @@ function loadMatch() {
     return;
   }
   $("save-dialog").close();
+  startRecord("loaded");
   remember();
   carryOn();
 }
@@ -431,11 +444,12 @@ function listen() {
     }
   });
   $("hint").addEventListener("click", giveHint);
-  $("back").addEventListener("click", () => goBack(lastChoice()));
+  $("back").addEventListener("click", () => goBack(lastChoice(), "back"));
   $("replay").addEventListener("click", replayDeal);
   $("last").addEventListener("click", peek);
   $("open-hands").addEventListener("click", () => {
     options.openHands = !options.openHands;
+    noteAid("hands");
     remember();
     render();
   });
@@ -447,6 +461,7 @@ function listen() {
   $("load").addEventListener("click", loadMatch);
   $("settings").addEventListener("click", openSettings);
   $("networks").addEventListener("change", readNetworks);
+  $("ask-again").addEventListener("click", askToSend);
   $("settings-dialog").addEventListener("change", ({ target }) => {
     if (target.name === "speed") options.speed = target.value;
     options.players = SEATS.map((_, seat) => $(`player-${seat}`).value);
@@ -474,11 +489,20 @@ async function begin(kept = {}) {
   } catch { /* the usual settings do */ }
   setSpeed();
   game.start(randomSeed(), USUAL_RULES);
+  startRecord();
+  // There is time to answer while the networks are on their way.
+  const asked = MATCHES && options.sends === undefined && askToSend();
   await fetchNetworks();
   const match = kept.match ?? recall("trix-match");
   try {
-    if (match) game.load(match);
+    if (match) {
+      game.load(match);
+      startRecord("loaded");
+      record = JSON.parse(recall("trix-record")) ?? record;
+    }
   } catch { /* a match that cannot be read any more: play the new one */ }
+  await asked;
+  $("felt").classList.remove("waiting");
   listen();
   window.claude?.hot?.snapshot(() => ({ match: game.save(), options }));
   carryOn();

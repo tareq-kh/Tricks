@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "",
-  "buildCommand": "mkdir -p public && cp trix.html public/index.html && if [ -f network.trix ]; then gzip -9 -c network.trix > public/network.trix; fi",
-  "outputDirectory": "public"
+  "buildCommand": "mkdir -p public && sed 's|<html lang=\"en\">|<html lang=\"en\" data-matches=\"/api/matches\">|' trix.html > public/index.html && gzip -9 -c network.trix > public/network.trix",
+  "outputDirectory": "public",
+  "regions": ["fra1"]
 }

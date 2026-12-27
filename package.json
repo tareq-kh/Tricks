@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "What the function in api/ needs on Vercel. The table itself needs nothing.",
+  "dependencies": {
+    "@vercel/blob": "^2.0.0"
+  }
+}

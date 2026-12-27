@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 import re
+import shutil
 import subprocess
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -101,6 +102,76 @@ def test_trained_networks_think_ahead_in_the_page(network_file, patient):
         assert move == replay.bot_move(0 if is_secret else DEALS if patient else FEWEST, network=network)
         replay.play(move)
     assert replay.deal == 2
+
+
+@pytest.fixture
+def site(tmp_path, network_file):
+    """The page online, built as Vercel builds it."""
+    shutil.copy(PAGE, tmp_path)
+    settings = json.loads(PAGE.with_name("vercel.json").read_text())
+    subprocess.run(settings["buildCommand"], shell=True, check=True, cwd=tmp_path)
+    return tmp_path / settings["outputDirectory"]
+
+
+def kept(texts: list[str]) -> list:
+    """What the function online keeps of each of these texts. None if it turns the text away."""
+    script = "import(process.argv[1]).then(({ read }) => console.log(JSON.stringify(JSON.parse(process.argv[2]).map(read))))"
+    module = PAGE.with_name("table") / "record.mjs"
+    run = subprocess.run(["node", "-e", script, str(module), json.dumps(texts)], check=True, stdout=subprocess.PIPE)
+    return json.loads(run.stdout)
+
+
+def test_the_page_online_sends_the_match_after_every_kingdom(site):
+    [shown] = play_in_the_page([{"seed": 11, "by": "visitor", "site": str(site), "name": "Layla ليلى", "agrees": True}])
+    assert shown["seats"] == ["person", "network", "network", "network"]
+    assert {place for place, _ in shown["sent"]} == {"/api/matches"}
+    texts = [text for _, text in shown["sent"]]
+    assert texts[0] == texts[1]  # the first one did not get through
+    records = [json.loads(text) for text in texts[1:]]
+    assert kept(texts[1:]) == records
+    assert len({record["id"] for record in records}) == 1
+    assert [record["aids"] for record in records] == [[], ["hint"], ["hint"], ["hint"]]
+    for kingdom, record in enumerate(records, start=1):
+        assert record["name"] == "Layla ليلى" and record["players"] == ["person", "simple", "simple", "simple"]
+        match = trix.Match.load(json.dumps(record))
+        assert match.seed == 11 and len(match.results) == 5 * kingdom and list(match.scores) == record["scores"]
+    assert match.over and match.moves == trix.Match.load(shown["save"]).moves
+
+
+def test_the_page_online_sends_nothing_without_a_yes(site):
+    [shown] = play_in_the_page([{"seed": 11, "by": "visitor", "site": str(site), "name": "", "agrees": False}])
+    assert shown["sent"] == [] and trix.Match.load(shown["save"]).over
+
+
+def test_only_matches_are_kept():
+    match = trix.Match(5)
+    while not match.over:
+        match.play(match.bot_move(0))
+    good = json.loads(match.save()) | {
+        "id": "0b7d6f0e-3c1c-4b52-9d0a-3f1f2a9b8c7d",
+        "name": "",
+        "aids": [],
+        "players": ["person", "network", "search", "simple"],
+        "network": "",
+    }
+    order = ["trix", "queens", "king", "diamonds", "ltoosh"]
+    bad = [
+        {"id": "../../secret"},
+        {"name": "x" * 31},
+        {"aids": ["magic"]},
+        {"players": ["person"]},
+        {"seed": "5"},
+        {"rules": {}},
+        {"rules": good["rules"] | {"more": True}},
+        {"rules": good["rules"] | {"contract_order": order[:4]}},
+        {"moves": ["<script>"]},
+        {"moves": ["2C"] * 3001},
+        {"scores": [1, 2, 3]},
+    ]
+    good_order = good | {"rules": good["rules"] | {"contract_order": order}}
+    texts = [json.dumps(good | change) for change in bad]
+    assert kept([json.dumps(good), json.dumps(good_order), json.dumps(good | {"more": 1})]) == [good, good_order, good]
+    assert kept([*texts, "null", "[]", "no match"]) == [None] * (len(bad) + 3)
 
 
 @pytest.fixture(scope="module")

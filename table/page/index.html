@@ -35,7 +35,7 @@
 
 <main>
   <section id="frame" aria-label="Table">
-    <div id="felt">
+    <div id="felt" class="waiting">
       <div id="slots"></div>
       <div id="plaque" hidden><b lang="ar"></b><b class="english"></b><span></span></div>
       <p id="progress"></p>
@@ -43,7 +43,7 @@
       <div id="cards"></div>
       <div id="bar">
         <button id="hint" title="What the strongest player here would do, and the points it expects">Hint</button>
-        <p id="status"></p>
+        <p id="status">One moment …</p>
         <button id="back">Take back</button>
       </div>
       <div id="panel" hidden></div>
@@ -115,7 +115,21 @@
       <label class="field"><span>Trained networks</span> <input type="file" id="networks"></label>
       <p id="networks-note" class="note" role="status"></p>
     </fieldset>
+    <fieldset id="sending" hidden>
+      <legend>Your matches</legend>
+      <p><span id="sending-now"></span> <button type="button" id="ask-again">Change</button></p>
+    </fieldset>
     <div class="buttons"><button value="" class="main">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="send-dialog" aria-labelledby="send-title">
+  <form method="dialog">
+    <h2 id="send-title">Can you beat the AI?</h2>
+    <p>It learned Trix by playing against itself, and has hardly met any people yet. With your matches it can get better.</p>
+    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
+    <label class="field"><span>Your name, if you like</span> <input id="send-name" maxlength="30" autocomplete="off"></label>
+    <div class="buttons"><button value="yes" class="main" autofocus>Send my matches</button><button value="no">Don't send</button></div>
   </form>
 </dialog>
 
@@ -127,6 +141,7 @@
 /* include engine.js */
 /* include layout.js */
 /* include table.js */
+/* include send.js */
 /* include play.js */
 </script>
 </body>

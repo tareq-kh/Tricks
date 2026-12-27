@@ -5,8 +5,10 @@
 //
 // With "by": "bots" the rule-based players play the match among themselves, without showing it. With
 // "by": "networks" the trained networks from the file "networks" play two deals of it. If they are not
-// "patient", they think as little as on a slow phone.
+// "patient", they think as little as on a slow phone. With "by": "visitor" someone plays a match on the
+// page online, from the folder "site", and the answer has what the page sent.
 
+const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
@@ -215,9 +217,53 @@ async function playAmongNetworks(browser, { seed, networks, patient }) {
   return { save, notes, players };
 }
 
+/** Plays among simple players on the page online. The first match that it sends does not get through. */
+async function playOnline(browser, { seed, site, name, agrees }) {
+  const page = await browser.newPage();
+  const sent = [];
+  await page.route("https://table.test/**", (route) => {
+    const [method, { pathname }] = [route.request().method(), new URL(route.request().url())];
+    if (method === "POST") {
+      sent.push([pathname, route.request().postData()]);
+      return route.fulfill({ status: sent.length === 1 ? 500 : 204 });
+    }
+    const file = path.join(site, pathname === "/" ? "index.html" : pathname);
+    return fs.existsSync(file) ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
+  });
+  await page.goto("https://table.test/");
+  await page.getByLabel("Your name, if you like").fill(name);
+  await page.getByRole("button", { name: agrees ? "Send my matches" : "Don't send" }).click();
+  await page.waitForFunction(() => trained && document.querySelector("#panel [data-move]:enabled, .card.can"));
+  const seats = await page.evaluate(() => options.players);
+  await page.evaluate((seed) => {
+    Object.assign(options, { speed: "instant", players: ["person", "simple", "simple", "simple"] });
+    newMatch(seed, USUAL_RULES);
+  }, seed);
+
+  /** Plays the first legal move until this many deals are over. */
+  const playTo = (deals) => page.evaluate(async (deals) => {
+    while (!(isOver() && !settling && now.deal === deals)) {
+      document.querySelector("#next, #panel [data-move]:enabled, .card.can")?.click();
+      await new Promise((done) => setTimeout(done));
+    }
+  }, deals);
+  const arrived = (count) => page.waitForFunction((count) => !count || record.arrived === now.moves.length, count);
+  await playTo(5);
+  await arrived(agrees);
+  await page.reload();
+  await page.waitForFunction(() => trained && document.querySelector("#panel [data-move]:enabled, .card.can"));
+  await page.evaluate(() => $("hint").click());
+  await page.waitForFunction(() => advice);
+  await playTo(20);
+  await arrived(agrees);
+  const save = await page.evaluate(() => game.save());
+  await page.close();
+  return { seats, sent, save };
+}
+
 (async () => {
   const browser = await chromium.launch();
-  const ways = { bots: playAmongBots, networks: playAmongNetworks };
+  const ways = { bots: playAmongBots, networks: playAmongNetworks, visitor: playOnline };
   const playOne = (match) => (ways[match.by] ?? play)(browser, match);
   const matches = await Promise.all(JSON.parse(process.argv[2]).map(playOne));
   await browser.close();

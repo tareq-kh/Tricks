@@ -22,6 +22,14 @@ Before each move, the others think for up to a second. A slow phone gets through
 
 On [Vercel](https://vercel.com), import this repository as a new project and press Deploy. `vercel.json` has all the settings. The networks in `network.trix` come along and take the other three seats. Everything runs in the browser of whoever plays.
 
+The page online asks whether it may send the matches to you. After every kingdom, the function in `api` then keeps the match in private storage on Vercel: the cards, all moves, who sat where, the name if someone gave one, and whether they used **Hint**, **Take back**, **Replay deal** or **Show hands**. For that, create a private Blob store for the project once:
+
+```sh
+vercel blob create-store matches --access private --region fra1 --yes
+```
+
+`trix.Match.load` reads every match from there. The page that you open from the disk sends nothing.
+
 ## Play a match from Python
 
 You need Python 3.12 or newer and [Rust](https://rustup.rs). In a clone of this repository:
@@ -170,6 +178,7 @@ There are six networks: one for each contract, and one that chooses the contract
 | `engine` | The rules, in Rust |
 | `bots` | The computer players, their training and the arena, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
+| `api` | The function that keeps the matches played online |
 | `bindings`, `python` | The Python package `trix` |
 | `train.sh` | Starts the training |
 | `graphs.py`, `graphs.html` | Graphs of the training, drawn from its log |
