@@ -1,5 +1,6 @@
 """The table in trix.html: whole matches played in a browser, checked against the engine."""
 
+import gzip
 import itertools
 import json
 import math
@@ -14,7 +15,7 @@ import trix
 from trix import Move
 
 PAGE = Path(__file__).parents[1] / "trix.html"
-DEALS = int(re.search(r"const DEALS = (\d+);", PAGE.read_text())[1])
+DEALS, FEWEST = map(int, re.search(r"THINKING = { most: (\d+), least: (\d+),", PAGE.read_text()).groups())
 SEATS = ("You", "Right", "Across", "Left")
 NAMES = {"king": "King of Hearts", "queens": "Queens", "diamonds": "Diamonds", "ltoosh": "Ltoosh", "trix": "Trix"}
 MATCHES = [
@@ -80,8 +81,12 @@ def test_the_page_knows_every_house_rule():
         assert match.rules == rules and (match.moves, match.scores) == play_among_bots(seed, rules)
 
 
-def test_trained_networks_think_ahead_in_the_page(network_file):
-    [shown] = play_in_the_page([{"seed": 3, "by": "networks", "networks": str(network_file)}])
+@pytest.mark.parametrize("patient", [True, False])
+def test_trained_networks_think_ahead_in_the_page(network_file, patient):
+    packed = network_file.with_name("packed.trix")  # as vercel.json puts it online
+    packed.write_bytes(gzip.compress(network_file.read_bytes()))
+    asked = {"seed": 3, "by": "networks", "networks": str(network_file if patient else packed), "patient": patient}
+    [shown] = play_in_the_page([asked])
     assert shown["players"] == ["network"] * 4
     assert [note.split(".")[0] for note in shown["notes"]] == [
         "Choose the file network",
@@ -93,7 +98,7 @@ def test_trained_networks_think_ahead_in_the_page(network_file):
     replay = trix.Match(match.seed, match.rules)
     for move in match.moves:
         is_secret = replay.phase in ("double", "redeal")
-        assert move == replay.bot_move(0 if is_secret else DEALS, network=network)
+        assert move == replay.bot_move(0 if is_secret else DEALS if patient else FEWEST, network=network)
         replay.play(move)
     assert replay.deal == 2
 

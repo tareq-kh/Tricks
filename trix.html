@@ -1168,8 +1168,9 @@ const SPEEDS = {
   instant: [0, 0, 0],
 };
 
-// How many deals the search bot and the trained networks play out before they move.
-const DEALS = 500;
+// How many deals the search bot and the trained networks play out before they move. Where that takes
+// longer than their patience, in milliseconds, they move with fewer.
+const THINKING = { most: 500, least: 100, patience: 1000 };
 
 const options = { speed: "normal", players: ["person", "search", "search", "search"], openHands: false };
 let now; // the match, as the engine describes it
@@ -1282,9 +1283,12 @@ async function decide(mine) {
 
 /** Thinks ahead, with the networks or as the search bot. It takes short steps, so that the page stays awake. */
 async function think(mine, trained) {
+  const late = performance.now() + THINKING.patience;
   let best;
-  for (let deals = 0; deals < DEALS && mine === run;) {
-    for (const end = performance.now() + 12; deals < DEALS && performance.now() < end; deals += 10) best = game.think(10, trained);
+  let deals = 0;
+  const isDone = () => deals >= (performance.now() < late ? THINKING.most : THINKING.least);
+  while (!isDone() && mine === run) {
+    for (const end = performance.now() + 12; !isDone() && performance.now() < end; deals += 10) best = game.think(10, trained);
     await new Promise((done) => setTimeout(done));
   }
   return best;
@@ -1504,8 +1508,8 @@ function showPlayers() {
 }
 
 /** Lets the networks in this file play. The first time, they take the seats of the search bots. */
-function welcome(file) {
-  if (!game.learn(file)) return false;
+async function welcome(file) {
+  if (!game.learn(await unpacked(file))) return false;
   trained = true;
   if (!options.players.includes("network")) {
     options.players = options.players.map((player) => (player === "search" ? "network" : player));
@@ -1513,21 +1517,28 @@ function welcome(file) {
   return true;
 }
 
+/** The file as it was before gzip made it smaller. Any other file stays as it is. */
+async function unpacked(file) {
+  const [first, second] = new Uint8Array(file);
+  if (first !== 0x1f || second !== 0x8b) return file;
+  return new Response(new Blob([file]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
 async function readNetworks({ target }) {
   if (!target.files.length) return;
-  const good = welcome(await target.files[0].arrayBuffer());
+  const good = await welcome(await target.files[0].arrayBuffer()).catch(() => false);
   remember();
   showPlayers();
   if (!good) $("networks-note").textContent = "This file has no networks for this table.";
 }
 
-/** Takes the networks that lie next to this page. That is how graphs.py shows it. */
+/** Takes the networks that lie next to this page, as they do online and with graphs.py. */
 async function fetchNetworks() {
   try {
     const answer = await fetch("network.trix");
     if (!answer.ok) return;
     $("status").textContent = "The trained networks are on their way …";
-    welcome(await answer.arrayBuffer());
+    await welcome(await answer.arrayBuffer());
   } catch { /* a page from the disk may not read other files */ }
 }
 

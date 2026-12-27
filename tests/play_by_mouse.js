@@ -4,7 +4,8 @@
 //   node tests/play_by_mouse.js '[{"seed": 7, "rules": {"redeal": false}, "players": ["person", "simple", "search", "simple"], "by": "mouse"}]'
 //
 // With "by": "bots" the rule-based players play the match among themselves, without showing it. With
-// "by": "networks" the trained networks from the file "networks" play two deals of it.
+// "by": "networks" the trained networks from the file "networks" play two deals of it. If they are not
+// "patient", they think as little as on a slow phone.
 
 const path = require("node:path");
 const { chromium } = require("playwright");
@@ -49,6 +50,9 @@ function look() {
     plates: [...document.querySelectorAll(".seat .total")].map(number),
   };
 }
+
+/** Lets everyone think to the end, however busy this computer is, so that the engine can check the moves. */
+const wait = (page, patience = Infinity) => page.evaluate((patience) => (THINKING.patience = patience), patience);
 
 async function play(browser, { seed, rules, players, by }) {
   const context = await browser.newContext(SCREENS[by]);
@@ -104,6 +108,7 @@ async function play(browser, { seed, rules, players, by }) {
   };
 
   await page.goto(PAGE);
+  await wait(page);
   await command("Settings");
   await page.getByLabel("At once").check();
   for (const [seat, kind] of players.entries()) await page.locator(`#player-${seat}`).selectOption(kind);
@@ -122,7 +127,7 @@ async function play(browser, { seed, rules, players, by }) {
     if (now.choices[0] === "Next deal") {
       deals.push([now.title, now.result]);
       const before = now;
-      if (deals.length === 3) await page.reload();
+      if (deals.length === 3) await page.reload().then(() => wait(page));
       else await press(button("Next deal"));
       now = await waiting(before);
       check(String(now.sheet) === String(before.sheet), "the score sheet changed between two deals");
@@ -185,9 +190,10 @@ async function playAmongBots(browser, { seed, rules }) {
   return { save };
 }
 
-async function playAmongNetworks(browser, { seed, networks }) {
+async function playAmongNetworks(browser, { seed, networks, patient }) {
   const page = await browser.newPage();
   await page.goto(PAGE);
+  await wait(page, patient ? Infinity : 0);
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("At once").check();
   const note = async (file) => {

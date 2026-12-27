@@ -16,6 +16,12 @@ Click a card to play it. Cards you may not play are grey. A click on the empty t
 - **Save or load** turns the match into text. `trix.Match.load` in Python reads that text too.
 - **Settings** has the speed of the others, and who plays each seat: you, trained networks, the search bot or the rule-based player. The networks come from [your own training](#train-the-networks-overnight).
 
+Before each move, the others think for up to a second. A slow phone gets through fewer deals in that time, but always at least 100.
+
+### Put it online
+
+On [Vercel](https://vercel.com), import this repository as a new project and press Deploy. `vercel.json` has all the settings. If `network.trix` lies next to `trix.html`, the trained networks come along and take the other three seats. Everything runs in the browser of whoever plays.
+
 ## Play a match from Python
 
 You need Python 3.12 or newer and [Rust](https://rustup.rs). In a clone of this repository:
@@ -93,7 +99,7 @@ This is how the search bot does against three rule-based players, over 100 match
 | ---: | ---: | ---: | ---: |
 | 100 | 59% ± 4 | +214 ± 14 | 3 ms |
 | 200 | 62% ± 4 | +237 ± 13 | 6 ms |
-| 500, as on the table | 68% ± 4 | +253 ± 12 | 14 ms |
+| 500, the most at the table | 68% ± 4 | +253 ± 12 | 14 ms |
 
 The other way round, a rule-based player against three search bots with 200 deals per move wins 11% ± 4 of its matches and loses 177 ± 25 points a match.
 
