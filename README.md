@@ -14,13 +14,13 @@ Click a card to play it. Cards you may not play are grey. A click on the empty t
 - **Replay deal** starts the same cards again, **Last trick** shows it once more, and **Show hands** opens all four hands.
 - **New match** has the house rules. The same match number always deals the same cards.
 - **Save or load** turns the match into text. `trix.Match.load` in Python reads that text too.
-- **Settings** has the speed of the others, and who plays each seat: you, trained networks, the search bot or the rule-based player. The networks come from [your own training](#train-the-networks-overnight).
+- **Settings** has the speed of the others, and who plays each seat: you, trained networks, the search bot or the rule-based player. For the networks, choose the file [network.trix](network.trix), which has learned for two nights, or the one from [your own training](#train-the-networks-overnight).
 
 Before each move, the others think for up to a second. A slow phone gets through fewer deals in that time, but always at least 100.
 
 ### Put it online
 
-On [Vercel](https://vercel.com), import this repository as a new project and press Deploy. `vercel.json` has all the settings. If `network.trix` lies next to `trix.html`, the trained networks come along and take the other three seats. Everything runs in the browser of whoever plays.
+On [Vercel](https://vercel.com), import this repository as a new project and press Deploy. `vercel.json` has all the settings. The networks in `network.trix` come along and take the other three seats. Everything runs in the browser of whoever plays.
 
 ## Play a match from Python
 
