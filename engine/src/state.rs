@@ -233,6 +233,12 @@ impl State {
         if mv >= 64 || self.legal() >> mv & 1 == 0 {
             return Err(Error::Illegal(mv));
         }
+        self.apply(mv);
+        Ok(())
+    }
+
+    /// Plays a move that has been checked.
+    pub(crate) fn apply(&mut self, mv: Move) {
         match self.phase {
             Phase::Choose => self.choose(Contract::ALL[(mv - CHOOSE) as usize]),
             Phase::Redeal if mv == REDEAL => {
@@ -251,7 +257,6 @@ impl State {
             Phase::Layout => self.lay(mv),
             Phase::Deal | Phase::Over => unreachable!("no move is legal here"),
         }
-        Ok(())
     }
 
     fn choose(&mut self, contract: Contract) {
@@ -418,7 +423,7 @@ impl State {
 
 /// The cards that can be laid in Trix when these are on the table: any jack, and the neighbours
 /// of a laid card. One rank up or down in the same suit is four bits away.
-fn layable(laid: Cards) -> Cards {
+pub(crate) fn layable(laid: Cards) -> Cards {
     (JACKS | laid << 4 | laid >> 4) & DECK & !laid
 }
 

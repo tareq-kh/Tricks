@@ -113,6 +113,35 @@ This is how the search bot does against three rule-based players, over 100 match
 
 The other way round, a rule-based player against three search bots with 200 deals per move wins 11% ± 4 of its matches and loses 177 ± 25 points a match.
 
+## Ask for advice at a real table
+
+`advise` recommends a move from what one player can see: their own cards, the contract and what has been played.
+
+```sh
+cargo run --release --bin advise -- network.trix:500 --contract queens --owner left \
+    --hand "2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS" --played "KC 3C 8C 7C 5D"
+```
+
+```
+Queens in left's kingdom. Trick 2: left 5D.
+Play 9D.
+
+Points you can expect from this deal:
+  9D         -24.1  <
+  3D         -24.3
+  KD         -28.4
+```
+
+The first word says who gives the advice: `simple` for the rule-based player, `search:500` for the search bot, or the file of a network, with `:500` if it should think ahead. The seats are `me`, `right`, `across` and `left`, and the player on your right comes after you. `--played` has all cards of this deal in order, yours too. `advise` works out who played what, and says so when something does not fit together.
+
+`--doubled "right QS"` says who doubled what. In Trix, write `pass` in `--played` whenever someone passes. Leave out `--contract` to hear which one to choose, and add `--used "king trix"` if you have already played some. `advise --help` has the rest, such as house rules.
+
+Other programs can write the same to its input, one part on each line:
+
+```sh
+printf 'hand 2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS\ncontract queens\nowner left\nplayed KC 3C 8C 7C 5D' | target/release/advise simple
+```
+
 ## Train the networks overnight
 
 On a Linux computer with a C compiler:
@@ -178,7 +207,7 @@ There are six networks: one for each contract, and one that chooses the contract
 | Folder | What is in it |
 | --- | --- |
 | `engine` | The rules, in Rust |
-| `bots` | The computer players, their training and the arena, in Rust |
+| `bots` | The computer players, their training, the arena and `advise`, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `api` | The function that keeps the matches played online |
 | `bindings`, `python` | The Python package `trix` |
