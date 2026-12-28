@@ -647,9 +647,17 @@ dialog p + p { margin-top: 10px; }
   <form method="dialog">
     <h2 id="send-title">Can you beat the AI?</h2>
     <p>It learned Trix by playing against itself, and has hardly met any people yet. With your matches it can get better.</p>
-    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
+    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, whether the AI could be loaded, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
     <label class="field"><span>Your name, if you like</span> <input id="send-name" maxlength="30" autocomplete="off"></label>
     <div class="buttons"><button value="yes" class="main" autofocus>Send my matches</button><button value="no">Don't send</button></div>
+  </form>
+</dialog>
+
+<dialog id="retry-dialog" aria-labelledby="retry-title">
+  <form method="dialog">
+    <h2 id="retry-title">The AI did not arrive</h2>
+    <p>The download broke off, perhaps because of the connection. You can also play against simpler players, but they are not the AI.</p>
+    <div class="buttons"><button value="again" class="main" autofocus>Try again</button><button value="without">Play the simpler players</button></div>
   </form>
 </dialog>
 
@@ -1176,6 +1184,46 @@ function showNotebook(now) {
   }
   write($("totals").querySelectorAll("td"), now.scores);
 }
+// Fetches a large file, even if the connection breaks: phones stop a download when the page is out of sight.
+
+const PAUSE = 1500; // ms before the next try
+
+/**
+ * The file and its version. Gives up after so many tries without a single new byte.
+ * `show` learns which part of the file is here, from 0 to 1, or NaN if nobody knows.
+ */
+async function download(address, most, show) {
+  let [pieces, size, whole, version] = [[], 0, 0, ""];
+  for (let tries = 1; ; tries++) {
+    try {
+      const answer = await fetch(address, size ? { headers: { Range: `bytes=${size}-` } } : {});
+      if (answer.status === 416) [pieces, size] = [[], 0]; // nothing is left there
+      if (!answer.ok) throw new Error(`the server says ${answer.status}`);
+      const now = answer.headers.get("etag") ?? "";
+      if (size && (answer.status !== 206 || plain(now) !== plain(version))) {
+        // This is the whole file, or a piece of another one. Start again.
+        [pieces, size] = [[], 0];
+        if (answer.status === 206) continue;
+      }
+      if (!size) [version, whole] = [now, Number(answer.headers.get("content-length"))];
+      for (const reader = answer.body.getReader(); ; ) {
+        const { done, value } = await reader.read();
+        if (done) return { file: await new Blob(pieces).arrayBuffer(), version };
+        pieces.push(value);
+        size += value.length;
+        tries = 0;
+        show(whole ? Math.min(size / whole, 1) : NaN);
+      }
+    } catch (error) {
+      if (tries >= most) throw error;
+    }
+    await new Promise((done) => setTimeout(done, PAUSE));
+    if (document.hidden) await new Promise((done) => document.addEventListener("visibilitychange", done, { once: true }));
+  }
+}
+
+// A server marks the version of a compressed answer as weak.
+const plain = (version) => version.replace(/^W\//, "");
 // Sends the matches that people play online to whoever runs the table, if they agree to it.
 
 // Where the matches go. Only the page online has such a place: see vercel.json.
@@ -1618,13 +1666,35 @@ async function readNetworks({ target }) {
 
 /** Takes the networks that lie next to this page, as they do online and with graphs.py. */
 async function fetchNetworks() {
-  try {
-    const answer = await fetch("network.trix");
-    if (!answer.ok) return;
-    $("status").textContent = "The trained networks are on their way …";
-    await welcome(await answer.arrayBuffer());
-    version = answer.headers.get("etag") ?? "";
-  } catch { /* a page from the disk may not read other files */ }
+  // A page from the disk may not read other files, and without a server there may be none.
+  if (!MATCHES) return takeNetworks().catch(() => {});
+  for (;;) {
+    try {
+      return await takeNetworks();
+    } catch (error) {
+      // Online, nobody should play against other players than they think.
+      version = `none: ${error.name}`;
+      if (!(await askToRetry())) return;
+    }
+  }
+}
+
+async function takeNetworks() {
+  const answer = await download("network.trix", MATCHES ? 4 : 1, (part) => {
+    $("status").textContent = `The AI is on its way … ${part >= 0 ? `${Math.floor(100 * part)}%` : ""}`;
+  });
+  if (!(await welcome(answer.file))) throw new Error("no networks for this table");
+  version = answer.version;
+}
+
+/** Asks whether to try again if the networks did not arrive. */
+async function askToRetry() {
+  const dialog = $("retry-dialog");
+  if ($("send-dialog").open) await new Promise((done) => $("send-dialog").addEventListener("close", done, { once: true }));
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise((done) => dialog.addEventListener("close", done, { once: true }));
+  return dialog.returnValue !== "without";
 }
 
 function openSave() {

@@ -123,6 +123,8 @@ def kept(texts: list[str]) -> list:
 
 def test_the_page_online_sends_the_match_after_every_kingdom(site):
     [shown] = play_in_the_page([{"seed": 11, "by": "visitor", "site": str(site), "name": "Layla ليلى", "agrees": True}])
+    size = (site / "network.trix").stat().st_size
+    assert shown["asked"][:2] == ["all", f"bytes={size // 2}-"]  # it broke off, and went on from there
     assert shown["seats"] == ["person", "network", "network", "network"]
     assert {place for place, _ in shown["sent"]} == {"/api/matches"}
     texts = [text for _, text in shown["sent"]]
@@ -141,6 +143,13 @@ def test_the_page_online_sends_the_match_after_every_kingdom(site):
 def test_the_page_online_sends_nothing_without_a_yes(site):
     [shown] = play_in_the_page([{"seed": 11, "by": "visitor", "site": str(site), "name": "", "agrees": False}])
     assert shown["sent"] == [] and trix.Match.load(shown["save"]).over
+
+
+def test_the_page_online_says_when_the_networks_are_missing(site):
+    [shown] = play_in_the_page([{"seed": 11, "by": "visitor", "site": str(site), "name": "", "agrees": True, "missing": True}])
+    assert shown["without"] == [False, "none: Error", "person", "search", "search", "search"]
+    assert shown["seats"] == ["person", "network", "network", "network"]
+    assert json.loads(shown["sent"][-1][1])["network"] == 'W/"7"'
 
 
 def test_only_matches_are_kept():

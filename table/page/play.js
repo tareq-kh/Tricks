@@ -386,13 +386,35 @@ async function readNetworks({ target }) {
 
 /** Takes the networks that lie next to this page, as they do online and with graphs.py. */
 async function fetchNetworks() {
-  try {
-    const answer = await fetch("network.trix");
-    if (!answer.ok) return;
-    $("status").textContent = "The trained networks are on their way …";
-    await welcome(await answer.arrayBuffer());
-    version = answer.headers.get("etag") ?? "";
-  } catch { /* a page from the disk may not read other files */ }
+  // A page from the disk may not read other files, and without a server there may be none.
+  if (!MATCHES) return takeNetworks().catch(() => {});
+  for (;;) {
+    try {
+      return await takeNetworks();
+    } catch (error) {
+      // Online, nobody should play against other players than they think.
+      version = `none: ${error.name}`;
+      if (!(await askToRetry())) return;
+    }
+  }
+}
+
+async function takeNetworks() {
+  const answer = await download("network.trix", MATCHES ? 4 : 1, (part) => {
+    $("status").textContent = `The AI is on its way … ${part >= 0 ? `${Math.floor(100 * part)}%` : ""}`;
+  });
+  if (!(await welcome(answer.file))) throw new Error("no networks for this table");
+  version = answer.version;
+}
+
+/** Asks whether to try again if the networks did not arrive. */
+async function askToRetry() {
+  const dialog = $("retry-dialog");
+  if ($("send-dialog").open) await new Promise((done) => $("send-dialog").addEventListener("close", done, { once: true }));
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise((done) => dialog.addEventListener("close", done, { once: true }));
+  return dialog.returnValue !== "without";
 }
 
 function openSave() {

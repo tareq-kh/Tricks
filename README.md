@@ -30,6 +30,8 @@ vercel blob create-store matches --access private --region fra1 --yes
 
 `trix.Match.load` reads every match from there. The page that you open from the disk sends nothing.
 
+If the networks do not arrive, the page says so and offers to try again. The record of a match shows who really played: `players` has the seats, and `network` the version of the networks, or `none` and the error.
+
 ## Play a match from Python
 
 You need Python 3.12 or newer and [Rust](https://rustup.rs). In a clone of this repository:

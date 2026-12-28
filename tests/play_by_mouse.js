@@ -9,6 +9,7 @@
 // page online, from the folder "site", and the answer has what the page sent.
 
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
@@ -217,22 +218,51 @@ async function playAmongNetworks(browser, { seed, networks, patient }) {
   return { save, notes, players };
 }
 
-/** Plays among simple players on the page online. The first match that it sends does not get through. */
-async function playOnline(browser, { seed, site, name, agrees }) {
-  const page = await browser.newPage();
-  const sent = [];
-  await page.route("https://table.test/**", (route) => {
-    const [method, { pathname }] = [route.request().method(), new URL(route.request().url())];
-    if (method === "POST") {
-      sent.push([pathname, route.request().postData()]);
-      return route.fulfill({ status: sent.length === 1 ? 500 : 204 });
+/**
+ * Serves the page online as Vercel does, but nothing works at first: the networks break off halfway, or
+ * are not there at all as long as `missing` is true, and the first match does not get through.
+ */
+async function serve(site, state) {
+  const server = http.createServer(async (request, response) => {
+    const file = path.join(site, request.url === "/" ? "index.html" : request.url);
+    if (request.method === "POST") {
+      let text = "";
+      for await (const piece of request.setEncoding("utf8")) text += piece;
+      state.sent.push([request.url, text]);
+      return response.writeHead(state.sent.length === 1 ? 500 : 204).end();
     }
-    const file = path.join(site, pathname === "/" ? "index.html" : pathname);
-    return fs.existsSync(file) ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
+    if (!fs.existsSync(file) || (state.missing && request.url === "/network.trix")) return response.writeHead(503).end();
+    const bytes = fs.readFileSync(file);
+    const type = file.endsWith(".html") ? "text/html" : "application/octet-stream";
+    if (type === "text/html") return response.writeHead(200, { "content-type": type }).end(bytes);
+    const { range } = request.headers;
+    state.asked.push(range ?? "all");
+    const start = Number(range?.match(/^bytes=(\d+)-$/)[1] ?? 0);
+    response.writeHead(range ? 206 : 200, { "content-type": type, "content-length": bytes.length - start, etag: range ? '"7"' : 'W/"7"' });
+    if (state.asked.length > 1) return response.end(bytes.subarray(start));
+    response.write(bytes.subarray(0, bytes.length / 2), () => setTimeout(() => response.destroy(), 200));
   });
-  await page.goto("https://table.test/");
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return server;
+}
+
+/** Plays among simple players on the page online. */
+async function playOnline(browser, { seed, site, name, agrees, missing }) {
+  const state = { sent: [], asked: [], missing };
+  const server = await serve(site, state);
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.getByLabel("Your name, if you like").fill(name);
   await page.getByRole("button", { name: agrees ? "Send my matches" : "Don't send" }).click();
+  let without = null;
+  if (missing) {
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Play the simpler players" }).click();
+    await page.waitForFunction(() => document.querySelector("#panel [data-move]:enabled, .card.can"));
+    without = await page.evaluate(() => [trained, version, ...options.players]);
+    state.missing = false;
+    await page.reload();
+  }
   await page.waitForFunction(() => trained && document.querySelector("#panel [data-move]:enabled, .card.can"));
   const seats = await page.evaluate(() => options.players);
   await page.evaluate((seed) => {
@@ -258,7 +288,8 @@ async function playOnline(browser, { seed, site, name, agrees }) {
   await arrived(agrees);
   const save = await page.evaluate(() => game.save());
   await page.close();
-  return { seats, sent, save };
+  server.close();
+  return { seats, sent: state.sent, asked: state.asked, without, save };
 }
 
 (async () => {

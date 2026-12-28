@@ -127,9 +127,17 @@
   <form method="dialog">
     <h2 id="send-title">Can you beat the AI?</h2>
     <p>It learned Trix by playing against itself, and has hardly met any people yet. With your matches it can get better.</p>
-    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
+    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, whether the AI could be loaded, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
     <label class="field"><span>Your name, if you like</span> <input id="send-name" maxlength="30" autocomplete="off"></label>
     <div class="buttons"><button value="yes" class="main" autofocus>Send my matches</button><button value="no">Don't send</button></div>
+  </form>
+</dialog>
+
+<dialog id="retry-dialog" aria-labelledby="retry-title">
+  <form method="dialog">
+    <h2 id="retry-title">The AI did not arrive</h2>
+    <p>The download broke off, perhaps because of the connection. You can also play against simpler players, but they are not the AI.</p>
+    <div class="buttons"><button value="again" class="main" autofocus>Try again</button><button value="without">Play the simpler players</button></div>
   </form>
 </dialog>
 
@@ -141,6 +149,7 @@
 /* include engine.js */
 /* include layout.js */
 /* include table.js */
+/* include download.js */
 /* include send.js */
 /* include play.js */
 </script>
