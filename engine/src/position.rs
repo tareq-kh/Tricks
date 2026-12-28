@@ -20,7 +20,7 @@ pub struct Position {
     pub used: u8,
     /// None if the player has to choose one now.
     pub contract: Option<Contract>,
-    /// The cards the player still holds.
+    /// The cards the player still holds, or all 13 that they got.
     pub hand: Cards,
     /// The cards each seat has doubled.
     pub doubled: [Cards; 4],
@@ -31,7 +31,8 @@ pub struct Position {
 }
 
 impl Position {
-    /// What the player knows and their legal moves, if it is their turn.
+    /// What the player knows and their legal moves. There are none when someone else is next or the
+    /// deal is over.
     ///
     /// The error says what does not fit together.
     pub fn view(&self) -> Result<(View, u64), String> {
@@ -41,17 +42,14 @@ impl Position {
         let moves = self.who_moved();
         let mut state = self.start(self.hands(&moves)?)?;
         let Some(contract) = self.contract else {
-            if self.owner != 0 {
-                return Err(format!("{} picks the contract, not you", SEATS[self.owner]));
-            }
             if !moves.is_empty() || self.doubled != [0; 4] {
                 return Err("the contract is missing".into());
             }
-            return Ok((View::new(&state, 0, &[]), state.legal()));
+            return Ok(seen(&state, &[]));
         };
         state.play(CHOOSE + contract as Move).map_err(|error| error.to_string())?;
         if self.decide(&mut state)? {
-            return Ok((View::new(&state, 0, &[]), state.legal()));
+            return Ok(seen(&state, &[]));
         }
 
         let mut plays = Vec::new();
@@ -62,18 +60,12 @@ impl Position {
                 plays.push((seat, mv));
             }
         }
-        if !matches!(state.phase, Phase::Tricks | Phase::Layout) {
-            return Err("this deal is over".into());
-        }
-        if state.to_move != 0 {
-            return Err(format!("it is not your turn: {} plays next", SEATS[state.to_move]));
-        }
         if !has_room(&state) {
             return Err(
                 "nobody can hold the missing cards: too many players are out of a suit".into()
             );
         }
-        Ok((View::new(&state, 0, &plays), state.legal()))
+        Ok(seen(&state, &plays))
     }
 
     /// Who made each move.
@@ -99,7 +91,16 @@ impl Position {
     /// Hands to start with. What nobody has seen yet is anywhere: a [`View`] does not depend on it.
     fn hands(&self, moves: &[(usize, Move)]) -> Result<[Cards; 4], String> {
         let mut hands = [self.hand, 0, 0, 0];
-        let mut seen = self.hand;
+        let own = moves.iter().filter(|&&(seat, mv)| seat == 0 && mv < PASS);
+        if self.hand.count_ones() == 13 {
+            for &(_, card) in own {
+                if hands[0] & bit(card) == 0 {
+                    return Err(format!("you never had {}", cards::name(card)));
+                }
+                hands[0] &= !bit(card);
+            }
+        }
+        let mut seen = hands[0];
         for &(seat, card) in moves.iter().filter(|(_, mv)| *mv < PASS) {
             if seen & bit(card) != 0 {
                 return Err(format!("{} is there twice", cards::name(card)));
@@ -176,6 +177,11 @@ impl Position {
         }
         Ok(false)
     }
+}
+
+/// What the player at seat 0 knows, and what they can do now.
+fn seen(state: &State, plays: &[(usize, Card)]) -> (View, u64) {
+    (View::new(state, 0, plays), if state.to_move == 0 { state.legal() } else { 0 })
 }
 
 /// Whether this seat can have made this move, as far as the player can tell.

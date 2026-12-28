@@ -4,6 +4,9 @@
 //! cargo run --release --bin advise -- network.trix:500 --contract queens --owner left \
 //!     --hand "2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS" --played "KC 3C 8C 7C 5D"
 //! ```
+//!
+//! The same words can stand in a file, one part on each line. `ASSISTANT.md` tells a voice assistant
+//! how to keep such a file during a game.
 
 use std::io::IsTerminal;
 
@@ -16,15 +19,16 @@ use trix_engine::{Contract, Phase, Position, View};
 const SEATS: [&str; 4] = ["me", "right", "across", "left"];
 
 const USAGE: &str = "\
-Usage: advise <player> [what you see], for example
+Usage: advise <player> [what you see, or a file that says it], for example
 
   advise network.trix:500 --contract queens --owner left \\
       --hand \"2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS\" --played \"KC 3C 8C 7C 5D\"
+  advise network.trix:500 game.txt
 
 The player is simple, search:500, network.trix or network.trix:500. The number says how many
 deals it imagines before it answers.
 
-  --hand      the cards you still hold: 7H, TS or 10S, and so on
+  --hand      the cards you still hold, or all 13 that you got: 7H, TS or 10S, and so on
   --owner     whose kingdom it is: me, right, across or left. The player on your right comes next
   --contract  king, queens, diamonds, ltoosh or trix. Leave it out if you have to choose one now
   --played    all cards played in this deal, in order, yours too. In Trix, also every pass
@@ -35,7 +39,8 @@ deals it imagines before it answers.
   --rules     house rules that differ: no-doubling, no-redeal, free-heart-leads, forced-discard,
               own-double-costs-once, swapped-points or play-to-the-end
 
-Without any of these, advise reads them from its input, one on each line: hand 2C 5C ...";
+In a file, each one is a line without the dashes: hand 2C 5C ... There can be several lines with
+played, so every new card can go to the end. Without a file, advise reads its input.";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -44,12 +49,14 @@ fn main() {
         return println!("{USAGE}");
     }
     let mut words: Vec<String> = args.collect();
-    if words.is_empty() {
-        if std::io::stdin().is_terminal() {
-            stop(USAGE);
-        }
-        let text =
-            std::io::read_to_string(std::io::stdin()).unwrap_or_else(|e| stop(&e.to_string()));
+    if words.first().is_none_or(|word| !word.starts_with("--")) {
+        let text = match &words[..] {
+            [] if std::io::stdin().is_terminal() => stop(USAGE),
+            [] => std::io::read_to_string(std::io::stdin()).map_err(|error| error.to_string()),
+            [file] => std::fs::read(file).map(decode).map_err(|error| format!("{file}: {error}")),
+            _ => stop("every part starts with its name, such as --hand"),
+        };
+        let text = text.unwrap_or_else(|error| stop(&error));
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         words = lines.map(|line| format!("--{line}")).collect();
     }
@@ -61,6 +68,9 @@ fn main() {
     };
 
     println!("{}", table(&view));
+    if legal == 0 {
+        return;
+    }
     if deals == 0 || legal.count_ones() == 1 || matches!(view.phase, Phase::Double | Phase::Redeal)
     {
         return println!("{}", advice(&view, search::choose(&view, legal, 0, &guide)));
@@ -96,6 +106,18 @@ fn stop(reason: &str) -> ! {
     std::process::exit(2);
 }
 
+/// The text of a file. PowerShell writes two bytes for each letter.
+fn decode(bytes: Vec<u8>) -> String {
+    let text = match bytes.strip_prefix(&[0xff, 0xfe]) {
+        Some(rest) => {
+            let letters = rest.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+            char::decode_utf16(letters).map(|letter| letter.unwrap_or('?')).collect()
+        }
+        None => String::from_utf8_lossy(&bytes).into_owned(),
+    };
+    text.trim_start_matches('\u{feff}').into()
+}
+
 /// Reads what the player sees.
 fn read(text: &str) -> Result<Position, String> {
     let mut position = Position::default();
@@ -108,7 +130,7 @@ fn read(text: &str) -> Result<Position, String> {
     for part in parts {
         let mut words = part.split(|c: char| c.is_whitespace() || ",;:=/|".contains(c));
         let name = words.next().unwrap_or_default();
-        if seen.contains(&name) {
+        if seen.contains(&name) && ["hand", "owner", "contract"].contains(&name) {
             return Err(format!("{name} is there twice"));
         }
         seen.push(name);
@@ -116,7 +138,7 @@ fn read(text: &str) -> Result<Position, String> {
         let words: Vec<String> = words.collect();
         match name {
             "hand" => position.hand = card_set(&words)?,
-            "kept" => position.kept = card_set(&words)?,
+            "kept" => position.kept |= card_set(&words)?,
             "owner" => owner = Some(seat(&words.concat())?),
             "contract" => position.contract = Some(contract(&words.concat())?),
             "used" => {
@@ -125,7 +147,9 @@ fn read(text: &str) -> Result<Position, String> {
                 }
             }
             "played" => {
-                position.moves = words.iter().map(|word| played(word)).collect::<Result<_, _>>()?
+                for word in &words {
+                    position.moves.push(played(word)?);
+                }
             }
             "doubled" => {
                 let mut holder = None;
@@ -156,7 +180,7 @@ fn read(text: &str) -> Result<Position, String> {
             _ => return Err(format!("there is nothing called {}", part.trim())),
         }
     }
-    if position.hand == 0 {
+    if !seen.contains(&"hand") {
         return Err("the hand is missing".into());
     }
     position.owner = match (owner, position.contract) {
@@ -200,29 +224,54 @@ fn card_set(words: &[String]) -> Result<Cards, String> {
     })
 }
 
-/// What is on the table. Whoever made a typing mistake can see it here.
+/// What is on the table and who is next. Whoever made a typing mistake can see it here.
 fn table(view: &View) -> String {
+    let who = SEATS[view.to_move];
     let Some(contract) = view.contract else {
-        return "You choose the contract.".into();
+        return if view.to_move == 0 {
+            "You choose the contract.".into()
+        } else {
+            format!("{} chooses the contract.", capital(who))
+        };
     };
-    let whose = if view.owner == 0 { "your" } else { SEATS[view.owner] };
-    let whose = if view.owner == 0 { whose.into() } else { format!("{whose}'s") };
+    if view.phase == Phase::Deal {
+        let points = [0, 1, 2, 3].map(|seat| format!("{} {:+}", SEATS[seat], view.points[seat]));
+        return format!("This deal is over. Points: {}.", points.join(", "));
+    }
+    let whose = if view.owner == 0 { "your".into() } else { format!("{}'s", SEATS[view.owner]) };
     let start = format!("{} in {whose} kingdom.", capital(contract.name()));
-    let cards = |cards: &[(usize, Move)]| {
-        let one = |&(seat, card): &(usize, Move)| format!("{} {}", SEATS[seat], cards::name(card));
-        cards.iter().map(one).collect::<Vec<_>>().join(", ")
-    };
+    let next =
+        if view.to_move == 0 { String::new() } else { format!(" {} is next.", capital(who)) };
+    let number = view.plays.len() / 4 + 1;
     match view.phase {
         Phase::Double | Phase::Redeal => start,
         Phase::Layout => {
             let left = [1, 2, 3].map(|seat| format!("{} {}", SEATS[seat], view.hand_sizes[seat]));
-            format!("{start} Cards left: {}.", left.join(", "))
+            format!("{start}{} Cards left: {}.{next}", laid(view), left.join(", "))
         }
-        _ if view.trick.is_empty() => {
-            format!("{start} You lead trick {}.", view.plays.len() / 4 + 1)
+        _ if !view.trick.is_empty() => {
+            let one =
+                |&(seat, card): &(usize, Move)| format!("{} {}", SEATS[seat], cards::name(card));
+            let trick: Vec<String> = view.trick.iter().map(one).collect();
+            format!("{start} Trick {number}: {}.{next}", trick.join(", "))
         }
-        _ => format!("{start} Trick {}: {}.", view.plays.len() / 4 + 1, cards(&view.trick)),
+        _ if view.to_move == 0 => format!("{start} You lead trick {number}."),
+        _ => format!("{start} {} leads trick {number}.", capital(who)),
     }
+}
+
+/// The rows on the table in Trix.
+fn laid(view: &View) -> String {
+    let rank = |card: Move| cards::name(card)[..1].to_string();
+    let row = |(suit, name): (u8, &&str)| {
+        let row = view.plays.iter().map(|play| play.1).filter(|&card| cards::suit(card) == suit);
+        let (low, high) = (row.clone().min()?, row.max()?);
+        let end = if low == high { String::new() } else { format!(" to {}", rank(high)) };
+        Some(format!("{name} {}{end}", rank(low)))
+    };
+    let names = ["clubs", "diamonds", "hearts", "spades"];
+    let rows: Vec<String> = (0..).zip(&names).filter_map(row).collect();
+    if rows.is_empty() { String::new() } else { format!(" On the table: {}.", rows.join(", ")) }
 }
 
 fn advice(view: &View, mv: Move) -> String {

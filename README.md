@@ -136,11 +136,25 @@ The first word says who gives the advice: `simple` for the rule-based player, `s
 
 `--doubled "right QS"` says who doubled what. In Trix, write `pass` in `--played` whenever someone passes. Leave out `--contract` to hear which one to choose, and add `--used "king trix"` if you have already played some. `advise --help` has the rest, such as house rules.
 
-Other programs can write the same to its input, one part on each line:
+### With a voice assistant
+
+It is easier to talk than to type. An assistant that can write files and run programs can keep the position in a file and tell you the advice. Ask it to read [`ASSISTANT.md`](ASSISTANT.md) and to follow it. Then you only say your cards once and what is played.
+
+The file has one part on each line, and every new card goes to the end:
+
+```
+hand 2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS 7C
+owner left
+contract queens
+kept QH
+played KC
+```
 
 ```sh
-printf 'hand 2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS\ncontract queens\nowner left\nplayed KC 3C 8C 7C 5D' | target/release/advise simple
+target/release/advise network.trix:500 game.txt
 ```
+
+`hand` can stay as it was at the start of the deal. Between your turns, `advise` says who is next, and at the end how many points each player got. Without a file, it reads the same lines from its input.
 
 ## Train the networks overnight
 

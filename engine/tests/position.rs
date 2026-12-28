@@ -21,7 +21,8 @@ fn house_rules() -> [Rules; 9] {
     ]
 }
 
-/// Plays random matches and calls this whenever seat 0 is to move, with what it has seen.
+/// Plays random matches and calls this before every move and after every deal, with what seat 0
+/// has seen. It misses only the time in which the others decide about doubling and new cards.
 fn watch(rules: Rules, seeds: std::ops::Range<u64>, mut look: impl FnMut(&Match, &Position)) {
     for seed in seeds {
         let mut random = Random::new([seed, 1, 2]);
@@ -33,18 +34,18 @@ fn watch(rules: Rules, seeds: std::ops::Range<u64>, mut look: impl FnMut(&Match,
             if state.phase == Phase::Choose {
                 (kept, moves) = (0, Vec::new());
             }
-            if state.to_move == 0 {
-                let position = Position {
-                    rules,
-                    first: state.deal == 0 && state.redeals == 0,
-                    owner: state.owner,
-                    used: state.used,
-                    contract: state.contract,
-                    hand: state.hands[0],
-                    doubled: state.doubled,
-                    kept,
-                    moves: moves.clone(),
-                };
+            let position = Position {
+                rules,
+                first: state.deal == 0 && state.redeals == 0,
+                owner: state.owner,
+                used: state.used,
+                contract: state.contract,
+                hand: state.hands[0],
+                doubled: state.doubled,
+                kept,
+                moves: moves.clone(),
+            };
+            if state.to_move == 0 || !matches!(state.phase, Phase::Double | Phase::Redeal) {
                 look(&game, &position);
             }
             let skip = random.below(legal.count_ones().into()) as usize;
@@ -58,6 +59,10 @@ fn watch(rules: Rules, seeds: std::ops::Range<u64>, mut look: impl FnMut(&Match,
                 _ => {}
             }
             game.play(mv).unwrap();
+            if game.state.deal > state.deal {
+                let hand = state.hands[0] & !(if state.to_move == 0 { bit(mv) } else { 0 });
+                look(&game, &Position { hand, moves: moves.clone(), ..position });
+            }
         }
     }
 }
@@ -67,19 +72,34 @@ fn a_player_at_a_real_table_knows_the_same() {
     let mut phases = [0; 7];
     for rules in house_rules() {
         watch(rules, 0..150, |game, position| {
+            // Someone can also name the cards that they got, and leave them there.
+            let own: Cards =
+                position.moves.iter().filter(|&&mv| mv < PASS).map(|&mv| bit(mv)).sum();
+            let known = position.view().unwrap_or_else(|error| panic!("{error}: {position:?}"));
+            let own =
+                own & !known.0.plays.iter().filter(|p| p.0 != 0).map(|p| bit(p.1)).sum::<Cards>();
+            let whole = Position { hand: position.hand | own, ..position.clone() };
+            assert_eq!(whole.hand.count_ones(), 13);
+            assert_eq!(whole.view().as_ref(), Ok(&known));
+
+            phases[known.0.phase as usize] += 1;
+            if known.0.phase == Phase::Deal {
+                let points = game.results.last().unwrap().points;
+                return assert_eq!((known.0.points, known.1), (points, 0));
+            }
             let mut view = game.view(0);
-            phases[view.phase as usize] += 1;
             // At the table, nobody asks for these. No player looks at them.
             view.scores = [0; 4];
             view.redeals = 0;
             view.deal = if position.first { 0 } else { 5 + position.used.count_ones() as u8 };
-            assert_eq!(position.view(), Ok((view, game.state.legal())), "{position:?}");
+            let legal = if game.state.to_move == 0 { game.state.legal() } else { 0 };
+            assert_eq!(known, (view, legal), "{position:?}");
         });
     }
     let [deal, choose, redeal, double, tricks, layout, over] = phases;
-    assert_eq!((deal, over), (0, 0));
-    assert!(choose > 5000 && redeal > 50 && double > 1000, "{phases:?}");
-    assert!(tricks > 50_000 && layout > 20_000, "{phases:?}");
+    assert_eq!((deal, over), (9 * 150 * 20, 0));
+    assert!(choose > 20_000 && redeal > 50 && double > 1000, "{phases:?}");
+    assert!(tricks > 400_000 && layout > 150_000, "{phases:?}");
 }
 
 /// Mistakes happen when someone types a position. They lead to an error or to another position
@@ -108,7 +128,9 @@ fn mistakes_do_no_harm() {
                 Err(error) => errors += usize::from(!error.is_empty()),
                 Ok((view, legal)) => {
                     fine += 1;
-                    assert!(legal != 0 && legal & DECK & !view.hand == 0);
+                    let mine = view.to_move == 0 && view.phase != Phase::Deal;
+                    assert_eq!(legal != 0, mine);
+                    assert_eq!(legal & DECK & !view.hand, 0);
                     let hidden: u32 = view.hand_sizes[1..].iter().sum();
                     assert_eq!(view.unseen().count_ones(), hidden);
                 }
@@ -144,9 +166,9 @@ fn the_errors_say_what_is_wrong() {
         error(&|p| p.hand &= !set("AS")),
         "your hand and the cards you played are 12 cards, not 13"
     );
-    assert_eq!(error(&|p| p.hand |= set("KC")), "KC is there twice");
-    assert_eq!(error(&|p| p.moves.truncate(4)), "it is not your turn: left plays next");
-    assert_eq!(error(&|p| p.contract = None), "left picks the contract, not you");
+    assert_eq!(error(&|p| p.hand ^= set("AS KC")), "KC is there twice");
+    assert_eq!(error(&|p| p.hand |= set("4C")), "you never had 3C");
+    assert_eq!(error(&|p| p.contract = None), "the contract is missing");
     assert_eq!(error(&|p| p.doubled[1] = set("QH")), "right cannot have QH");
     assert_eq!(
         error(&|p| p.doubled[1] = set("KH")),
