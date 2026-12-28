@@ -22,13 +22,13 @@ Before each move, the others think for up to a second. A slow phone gets through
 
 On [Vercel](https://vercel.com), import this repository as a new project and press Deploy. `vercel.json` has all the settings. The networks in `network.trix` come along and take the other three seats. Everything runs in the browser of whoever plays.
 
-The page online asks whether it may send the matches to you. After every kingdom, the function in `api` then keeps the match in private storage on Vercel: the cards, all moves, who sat where, the name if someone gave one, and whether they used **Hint**, **Take back**, **Replay deal** or **Show hands**. For that, create a private Blob store for the project once:
+The page online asks whether it may send the matches to you. After every kingdom, the function in `api` then keeps the match in storage on Vercel: the cards, all moves, who sat where, the name if someone gave one, and whether they used **Hint**, **Take back**, **Replay deal** or **Show hands**. For that, create a Blob store for the project once:
 
 ```sh
-vercel blob create-store matches --access private --region fra1 --yes
+vercel blob create-store games --access public --region fra1 --yes
 ```
 
-`trix.Match.load` reads every match from there. The page that you open from the disk sends nothing.
+In Vercel's dashboard, **Open** shows the text of a match. Anyone who has the link to it can read it too, so the links contain a long random code. `trix.Match.load` reads every match from there. The page that you open from the disk sends nothing.
 
 If the networks do not arrive, the page says so and offers to try again. The record of a match shows who really played: `players` has the seats, and `network` the version of the networks, or `none` and the error.
 

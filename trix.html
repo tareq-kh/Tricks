@@ -647,7 +647,7 @@ dialog p + p { margin-top: 10px; }
   <form method="dialog">
     <h2 id="send-title">Can you beat the AI?</h2>
     <p>It learned Trix by playing against itself, and has hardly met any people yet. With your matches it can get better.</p>
-    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, whether the AI could be loaded, and whether you used Hint, Take back, Replay deal or Show hands. You can change your mind in the settings.</p>
+    <p>If you agree, each match goes to the person who made this table: the cards, all moves, the time, the settings, whether the AI could be loaded, and whether you used Hint, Take back, Replay deal or Show hands. It is kept in a file with a long random address, and anyone who has that address could read it. You can change your mind in the settings.</p>
     <label class="field"><span>Your name, if you like</span> <input id="send-name" maxlength="30" autocomplete="off"></label>
     <div class="buttons"><button value="yes" class="main" autofocus>Send my matches</button><button value="no">Don't send</button></div>
   </form>
@@ -1724,6 +1724,7 @@ function loadMatch() {
   }
   $("save-dialog").close();
   startRecord("loaded");
+  record.arrived = game.look().moves.length; // whoever only looks at a match sends nothing
   remember();
   carryOn();
 }

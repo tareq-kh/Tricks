@@ -444,6 +444,7 @@ function loadMatch() {
   }
   $("save-dialog").close();
   startRecord("loaded");
+  record.arrived = game.look().moves.length; // whoever only looks at a match sends nothing
   remember();
   carryOn();
 }

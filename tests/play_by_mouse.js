@@ -287,6 +287,12 @@ async function playOnline(browser, { seed, site, name, agrees, missing }) {
   await playTo(20);
   await arrived(agrees);
   const save = await page.evaluate(() => game.save());
+  // Whoever loads a match only to look at it sends nothing.
+  await page.evaluate((save) => {
+    $("match-text").value = save;
+    loadMatch();
+  }, save);
+  await page.waitForTimeout(500);
   await page.close();
   server.close();
   return { seats, sent: state.sent, asked: state.asked, without, save };
