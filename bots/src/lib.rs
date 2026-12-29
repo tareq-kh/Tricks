@@ -13,3 +13,4 @@ pub mod simple;
 pub mod stranger;
 pub mod table;
 pub mod training;
+pub mod words;

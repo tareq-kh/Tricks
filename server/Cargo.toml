@@ -1,0 +1,16 @@
+[package]
+name = "trix-server"
+version = "0.1.0"
+edition = "2024"
+description = "Follows a game of Trix and tells other programs which card to play"
+publish = false
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+tiny_http = "0.12"
+trix-bots = { path = "../bots" }
+trix-engine = { path = "../engine" }

@@ -1,6 +1,6 @@
 [workspace]
-members = ["bindings", "bots", "engine", "table"]
-default-members = ["bots", "engine"]
+members = ["bindings", "bots", "engine", "server", "table"]
+default-members = ["bots", "engine", "server"]
 resolver = "3"
 
 [profile.release]

@@ -156,6 +156,38 @@ target/release/advise network.trix:500 game.txt
 
 `hand` can stay as it was at the start of the deal. Between your turns, `advise` says who is next, and at the end how many points each player got. Without a file, it reads the same lines from its input.
 
+### From another program
+
+The server follows a whole game for another program on the same computer. It remembers what was played, who is next, whose kingdom it is and the scores, so the program only sends what is new.
+
+```sh
+cargo run --release --bin server -- network.trix:500  # the server, on http://127.0.0.1:8000
+python server/client.py                               # in a second window: a small program that talks to it
+```
+
+| Request | What to send | When |
+| --- | --- | --- |
+| `POST /new` | `{"hand": "2C 5C JC ...", "owner": "left"}` | At the start of every deal, with your 13 cards |
+| `POST /play` | `{"play": "left KC"}` | Whenever something happens |
+| `POST /undo` | nothing | To take back the last request |
+| `GET /` | nothing | To see where the game is |
+
+`owner` is only needed for the first deal, because the server knows whose kingdom comes next. Add `"first": true` if it is the first deal of a match. Someone who starts in the middle of a kingdom adds the contracts that are over: `"used": "king trix"`.
+
+`play` takes one thing or several at once, such as `"me 5C, right 3C, across 8C"`. It can be a card, a contract (`"left queens"`), a doubled card (`"left double QC"`), `"pass"` in Trix or for not doubling your own card, and `"redeal"` when someone gets new cards. Without a player, it is whoever is next.
+
+Every answer looks like this:
+
+```json
+{"next": "me", "play": "5C", "say": "Play the five of clubs.",
+ "points": {"5C": -27.5, "7C": -27.6, "JC": -27.9, "2C": -31.0},
+ "table": "Queens in left's kingdom. Trick 1: left KC.",
+ "hand": ["2C", "3D", "..."], "over": false,
+ "scores": {"me": 0, "right": 0, "across": 0, "left": 0}}
+```
+
+`play` is `null` while someone else is next. Send the same word back when you have played it, or the card that you played instead. If something cannot be right, the answer is `{"error": "me is next, not left"}` with status 400, and nothing has changed.
+
 ## Train the networks overnight
 
 On a Linux computer with a C compiler:
@@ -224,6 +256,7 @@ There are six networks: one for each contract, and one that chooses the contract
 | `bots` | The computer players, their training, the arena and `advise`, in Rust |
 | `table` | The parts of `trix.html`: the page, and the Rust code behind it |
 | `api` | The function that keeps the matches played online |
+| `server` | The local server that follows a game for other programs, in Rust |
 | `bindings`, `python` | The Python package `trix` |
 | `train.sh` | Starts the training |
 | `graphs.py`, `graphs.html` | Graphs of the training, drawn from its log |
