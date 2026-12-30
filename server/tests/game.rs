@@ -122,6 +122,35 @@ fn a_mistake_changes_nothing() {
 }
 
 #[test]
+fn doubling_is_one_turn() {
+    let hand = "2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS 7C";
+    let new = json!({ "hand": hand, "owner": "left" }).to_string();
+    let after = |requests: &[&str]| {
+        let mut game = Game::new(None, 0);
+        let mut answer = game.answer("/new", &new).unwrap();
+        for request in requests {
+            answer = game.answer("/play", &json!({ "play": request }).to_string()).unwrap();
+        }
+        answer
+    };
+    let one_by_one =
+        after(&["left queens", "left double QC", "me pass", "right double QS", "left KC"]);
+    assert_eq!(one_by_one["next"], "me");
+    for doubles in [
+        "left double QC, me pass, right double QS",
+        "right double QS, left double QC, me pass",
+        "across pass, right double QS, me pass, left double QC",
+    ] {
+        assert_eq!(after(&["left queens", doubles, "left KC"]), one_by_one);
+        assert_eq!(after(&["left queens", &format!("{doubles}, left KC")]), one_by_one);
+        assert_eq!(after(&[&format!("left queens, {doubles}, left KC")]), one_by_one);
+    }
+    // In Trix, the order of the passes counts.
+    let passes = after(&["left trix", "left JD, me JC, right pass, across pass, left TD"]);
+    assert_eq!(passes["next"], "me");
+}
+
+#[test]
 fn undo_takes_back_the_last_request() {
     let mut game = started();
     let before = game.answer("/", "").unwrap();

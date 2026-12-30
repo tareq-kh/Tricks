@@ -176,6 +176,8 @@ python server/client.py                               # in a second window: a sm
 
 `play` takes one thing or several at once, such as `"me 5C, right 3C, across 8C"`. It can be a card, a contract (`"left queens"`), a doubled card (`"left double QC"`), `"pass"` in Trix or for not doubling your own card, and `"redeal"` when someone gets new cards. Without a player, it is whoever is next.
 
+Doubling is one turn. After the contract, the answer says whether to double your own cards. Then send all doubles together, in any order, and the first cards with them if you like: `"me pass, left double QC, right double QS, left KC"`. Players who do not double can be left out. Without a word about your own card, it counts as not doubled once the first card is played.
+
 Every answer looks like this:
 
 ```json

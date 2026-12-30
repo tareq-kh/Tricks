@@ -147,6 +147,7 @@ impl Table {
         if words.is_empty() {
             return Err("say what was played, such as {\"play\": \"left KC\"}".into());
         }
+        let mut events: Vec<(Option<usize>, &str, bool)> = Vec::new();
         let (mut who, mut double) = (None, false);
         for word in &words {
             if let Ok(seat) = words::seat(word) {
@@ -154,12 +155,23 @@ impl Table {
             } else if word.starts_with("double") {
                 double = true;
             } else {
-                table.happen(who, word, double)?;
+                events.push((who, word, double));
                 (who, double) = (None, false);
             }
         }
         if who.is_some() || double {
             return Err("the card is missing at the end".into());
+        }
+        // Doubling is one turn, so its order makes no difference. What the player does comes first,
+        // because the others may only have doubled after that.
+        let doubling = |event: &(_, &str, bool)| event.2 || event.1 == "pass";
+        for turn in events.chunk_by_mut(|a, b| doubling(a) == doubling(b)) {
+            if turn.iter().any(|event| event.2) {
+                turn.sort_by_key(|event| event.0.unwrap_or(0) != 0);
+            }
+        }
+        for (who, word, double) in events {
+            table.happen(who, word, double)?;
         }
         Ok(table)
     }
