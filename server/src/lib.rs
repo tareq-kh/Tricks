@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod docs;
+
 use serde_json::{Map, Value, json};
 use trix_bots::search::{self, Guide, Search};
 use trix_bots::words::{self, SEATS};
@@ -51,7 +53,11 @@ impl Game {
                 self.now = self.past.pop().ok_or("there is nothing to take back")?;
                 return self.look(&self.now);
             }
-            _ => return Err(format!("there is no {path}: use /, /new, /play or /undo")),
+            _ => {
+                return Err(format!(
+                    "there is no {path}: use /, /new, /play or /undo. /docs explains them"
+                ));
+            }
         };
         let answer = self.look(&table)?;
         self.past.push(std::mem::replace(&mut self.now, table));
@@ -71,7 +77,7 @@ impl Game {
             "play": null,
             "say": null,
             "points": {},
-            "table": "Send your 13 cards to /new.",
+            "table": "Send your 13 cards to /new. /docs explains how.",
             "hand": [],
             "over": false,
             "owner": table.owner.map(|owner| SEATS[owner]),

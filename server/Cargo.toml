@@ -10,6 +10,7 @@ name = "server"
 path = "src/main.rs"
 
 [dependencies]
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tiny_http = "0.12"
 trix-bots = { path = "../bots" }

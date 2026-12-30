@@ -4,6 +4,8 @@ This server follows a game of Trix for your program and tells it what to play. Y
 
 It remembers the whole match, so you only ever send what is new. It never needs the hands of the other players.
 
+While the server runs, it shows this page itself: at `http://127.0.0.1:8000/docs` in a browser, and at `/docs.md` as plain text for programs.
+
 - [Start the server](#start-the-server)
 - [A client in 25 lines](#a-client-in-25-lines)
 - [How cards, players and moves are written](#how-cards-players-and-moves-are-written)
@@ -129,6 +131,10 @@ It needs no body. It takes back the last `/new` or `/play` that worked, with all
 ### `GET /`: where the game is
 
 It changes nothing and returns the last answer again.
+
+### `GET /docs`: this page
+
+`/docs` and `/rules` are pages for a browser: this documentation and the rules of the game. `/docs.md` and `/rules.md` are the same as Markdown.
 
 ## The answer
 

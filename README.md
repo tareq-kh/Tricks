@@ -171,6 +171,7 @@ python server/client.py                               # in a second window: a sm
 | `POST /play` | `{"play": "left KC"}` | Whenever something happens |
 | `POST /undo` | nothing | To take back the last request |
 | `GET /` | nothing | To see where the game is |
+| `GET /docs` | nothing | To read the whole documentation, in a browser. `/docs.md` is the same as text |
 
 `owner` is only needed for the first deal, because the server knows whose kingdom comes next. Add `"first": true` if it is the first deal of a match. Someone who starts in the middle of a kingdom adds the contracts that are over: `"used": "king trix"`.
 
@@ -184,11 +185,11 @@ Every answer looks like this:
 {"next": "me", "play": "5C", "say": "Play the five of clubs.",
  "points": {"5C": -27.5, "7C": -27.6, "JC": -27.9, "2C": -31.0},
  "table": "Queens in left's kingdom. Trick 1: left KC.",
- "hand": ["2C", "3D", "..."], "over": false,
+ "hand": ["2C", "3D", "..."], "over": false, "owner": "left",
  "scores": {"me": 0, "right": 0, "across": 0, "left": 0}}
 ```
 
-[server/README.md](server/README.md) is the documentation for programmers, with a whole deal as an example.
+[server/README.md](server/README.md) is the documentation for programmers, with a whole deal as an example. The server shows it at `http://127.0.0.1:8000/docs`, so other programmers need nothing else once it runs.
 
 `play` is `null` while someone else is next. Send the same word back when you have played it, or the card that you played instead. If something cannot be right, the answer is `{"error": "me is next, not left"}` with status 400, and nothing has changed.
 

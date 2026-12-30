@@ -11,7 +11,7 @@ use trix_bots::search;
 use trix_engine::cards::each;
 use trix_engine::moves::{self, PASS, REDEAL};
 use trix_engine::{Match, Phase, Rules};
-use trix_server::Game;
+use trix_server::{Game, docs};
 
 const SEATS: [&str; 4] = ["me", "right", "across", "left"];
 
@@ -124,6 +124,29 @@ fn the_documentation_is_true() {
     assert_eq!(requests, 7);
 }
 
+#[test]
+fn the_documentation_needs_nothing_else() {
+    let page = |path: &str| docs::page(path, "127.0.0.1:1234");
+    for path in ["/docs", "/rules"] {
+        let (kind, html) = page(path).unwrap();
+        assert_eq!(kind, "text/html; charset=utf-8");
+        let links: Vec<&str> =
+            html.split("href=\"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+        assert!(!links.is_empty());
+        for link in links {
+            let found = match link.strip_prefix('#') {
+                Some(name) => html.contains(&format!("id=\"{name}\"")),
+                None => link.starts_with("https://") || page(link).is_some(),
+            };
+            assert!(found, "{path} has a link to {link}");
+        }
+        let (kind, text) = page(&format!("{path}.md")).unwrap();
+        assert_eq!(kind, "text/markdown; charset=utf-8");
+        assert!(text.starts_with("# ") && !text.contains("(../"));
+    }
+    assert_eq!(page("/play"), None);
+}
+
 /// A game in which left has led the king of clubs to queens.
 fn started() -> Game {
     let mut game = Game::new(None, 0);
@@ -224,6 +247,11 @@ fn it_answers_over_http() {
     let asked = send("POST", "/play", r#"{"play": "queens"}"#);
     let turn = send("POST", "/play", r#"{"play": "left KC"}"#);
     let get = send("GET", "/play", "");
+    let unknown = send("GET", "/help", "");
+    let mut stream = TcpStream::connect(&address).unwrap();
+    write!(stream, "GET /docs HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut page = String::new();
+    stream.read_to_string(&mut page).unwrap();
     server.kill().unwrap();
     server.wait().unwrap();
     assert_eq!((nothing.0.as_str(), &nothing.1["next"]), ("200", &Value::Null));
@@ -233,4 +261,11 @@ fn it_answers_over_http() {
     assert_eq!(asked.1["say"], "Double the queen of hearts.");
     assert_eq!((turn.0.as_str(), &turn.1["next"]), ("200", &json!("me")));
     assert_eq!(get.0, "400");
+    assert_eq!(unknown.0, "400");
+    for answer in [&get.1, &unknown.1] {
+        assert!(answer["error"].as_str().unwrap().contains("/docs"), "{answer}");
+    }
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("Content-Type: text/html"));
+    assert!(page.contains(&address));
+    assert!(!page.contains("127.0.0.1:8000"), "the examples name the port of this server");
 }
