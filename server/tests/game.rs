@@ -121,7 +121,7 @@ fn the_documentation_is_true() {
         assert_eq!(answer, expected, "{request}");
         requests += 1;
     }
-    assert_eq!(requests, 7);
+    assert_eq!(requests, 8);
 }
 
 #[test]

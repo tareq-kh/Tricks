@@ -150,7 +150,7 @@ It changes nothing and returns the last answer again.
 | `owner` | text or null | Whose kingdom it is. After a deal, whose kingdom the next one is in |
 | `scores` | object | The points of each player from all finished deals |
 
-`points` counts your player's points in the whole deal. For a contract, it is how much better than the average player they would do. Now and then, `play` is not the first one in the list. Then the difference is so small that it may be chance.
+`points` counts your player's points in the whole deal. For a contract, it is how much better than the average of the four players they would do. The networks also count the owner's contracts that are left after it, by the end of the kingdom, so these numbers shrink from deal to deal. Compare them only within one answer. Now and then, `play` is not the first one in the list. Then the difference is so small that it may be chance.
 
 ## A deal from start to end
 
@@ -250,6 +250,22 @@ POST /new
  "scores": {"me": 0, "right": 0, "across": -150, "left": 75}}
 ```
 
+When your player owns the kingdom, the answer to `/new` already says which contract to choose. Send it back like any other move: `me diamonds`.
+
+```http
+POST /new
+{"hand": "2C 5C JC 3D 9D KD 4H 8H QH 6S TS AS 7C", "owner": "me"}
+```
+
+```json
+{"next": "me", "play": "diamonds", "say": "Choose diamonds.",
+ "points": {"diamonds": 86.1, "ltoosh": 85.4, "queens": 75.6, "trix": 59.1, "king": 45.3},
+ "table": "You choose the contract.",
+ "hand": ["2C", "3D", "4H", "5C", "6S", "7C", "8H", "9D", "TS", "JC", "QH", "KD", "AS"],
+ "over": false, "owner": "me",
+ "scores": {"me": 0, "right": 0, "across": -150, "left": 75}}
+```
+
 ## Special cases
 
 ### Doubling
@@ -289,7 +305,7 @@ POST /play
 ```
 
 ```json
-{"error": "left is next, not right"}
+{"error": "me is next, not right"}
 ```
 
 These are the most common ones:

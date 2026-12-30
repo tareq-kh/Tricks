@@ -75,6 +75,7 @@ fn main() {
         return println!("{}", advice(&view, search::choose(&view, legal, 0, &guide)));
     }
     // This is what `search::choose` does, but here the points count too.
+    let trained = guide.is_some();
     let mut search = Search::new(&view, legal, guide);
     search.think(deals);
     let best = search.best();
@@ -82,6 +83,10 @@ fn main() {
     println!(
         "{}",
         match view.phase {
+            // The networks also count what the other contracts of this kingdom are worth.
+            Phase::Choose if trained => {
+                "Points compared with the average player, by the end of this kingdom:"
+            }
             Phase::Choose => "Points compared with the average player:",
             _ => "Points you can expect from this deal:",
         }
