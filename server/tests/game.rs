@@ -3,8 +3,10 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
+use trix_bots::network::Network;
 use trix_bots::search;
 use trix_engine::cards::each;
 use trix_engine::moves::{self, PASS, REDEAL};
@@ -61,6 +63,8 @@ fn it_follows_whole_matches() {
             }
             game.play(mv).unwrap();
 
+            assert_eq!(answer.as_object().unwrap().len(), 9, "every answer has the same fields");
+
             // Nobody hears that someone else decides against doubling or new cards.
             if state.to_move == 0 {
                 answer =
@@ -74,9 +78,14 @@ fn it_follows_whole_matches() {
                 for (seat, score) in SEATS.iter().zip(game.state.scores) {
                     assert_eq!(answer["scores"][seat], score);
                 }
+                if game.state.phase != Phase::Over {
+                    assert_eq!(answer["owner"], SEATS[game.state.owner]);
+                }
             }
             if mv == REDEAL {
                 thrown += 1;
+                assert_eq!(answer.as_object().unwrap().len(), 9);
+                assert_eq!((&answer["next"], &answer["over"]), (&Value::Null, &json!(false)));
             }
             if game.state.phase != Phase::Over && (game.state.deal > state.deal || mv == REDEAL) {
                 answer =
@@ -85,6 +94,34 @@ fn it_follows_whole_matches() {
         }
     }
     assert!(turns > 5000 && thrown > 3, "{turns} turns, {thrown} times new cards");
+}
+
+/// Sends every request in `README.md` and compares the answers.
+#[test]
+fn the_documentation_is_true() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../network.trix");
+    let network = Network::new(&std::fs::read(file).unwrap()).unwrap();
+    let mut game = Game::new(Some(Arc::new(network)), 500);
+    let text = include_str!("../README.md").replace("\r\n", "\n");
+    let mut requests = 0;
+    for part in text.split("```http\nPOST ").skip(1) {
+        let (request, rest) = part.split_once("\n```").unwrap();
+        let (path, body) = request.split_once('\n').unwrap();
+        let expected = rest.split_once("```json\n").unwrap().1.split_once("\n```").unwrap().0;
+        let mut expected: Value = serde_json::from_str(expected).unwrap();
+        let mut answer = game.answer(path, body).unwrap_or_else(|error| json!({ "error": error }));
+        // Another processor may round the points in another way.
+        for answer in [&mut expected, &mut answer] {
+            if let Some(points) = answer.get_mut("points") {
+                let mut moves: Vec<String> = points.as_object().unwrap().keys().cloned().collect();
+                moves.sort();
+                *points = json!(moves);
+            }
+        }
+        assert_eq!(answer, expected, "{request}");
+        requests += 1;
+    }
+    assert_eq!(requests, 7);
 }
 
 /// A game in which left has led the king of clubs to queens.

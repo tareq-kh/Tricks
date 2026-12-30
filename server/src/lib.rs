@@ -60,31 +60,33 @@ impl Game {
 
     /// Where the game is, and what to play if it is the player's turn.
     fn look(&self, table: &Table) -> Result<Value, String> {
-        let scores = |points: [i32; 4]| -> Value {
-            SEATS
-                .iter()
-                .zip(points)
-                .map(|(seat, points)| (seat.to_string(), Value::from(points)))
-                .collect()
-        };
-        let Some(position) = &table.position else {
-            let owner = table.owner.map(|owner| SEATS[owner]);
-            let text = "Send your 13 cards to /new.";
-            return Ok(json!({ "next": null, "play": null, "table": text, "owner": owner,
-                "scores": scores(table.scores) }));
-        };
-        let (view, legal) = position.view()?;
-        let over = view.phase == Phase::Deal;
+        let scores: Map<String, Value> = SEATS
+            .iter()
+            .zip(table.scores)
+            .map(|(seat, score)| (seat.to_string(), score.into()))
+            .collect();
+        // Every answer has the same fields. Without a next player, the server needs a new hand.
         let mut answer = json!({
-            "next": if over { None } else { Some(SEATS[view.to_move]) },
+            "next": null,
             "play": null,
             "say": null,
             "points": {},
-            "table": words::table(&view),
-            "hand": trix_engine::cards::each(view.hand).map(moves::name).collect::<Vec<_>>(),
-            "over": over,
-            "scores": scores(table.scores),
+            "table": "Send your 13 cards to /new.",
+            "hand": [],
+            "over": false,
+            "owner": table.owner.map(|owner| SEATS[owner]),
+            "scores": scores,
         });
+        let Some(position) = &table.position else {
+            return Ok(answer);
+        };
+        let (view, legal) = position.view()?;
+        answer["table"] = words::table(&view).into();
+        answer["hand"] = trix_engine::cards::each(view.hand).map(moves::name).collect();
+        answer["over"] = (view.phase == Phase::Deal).into();
+        if view.phase != Phase::Deal {
+            answer["next"] = SEATS[view.to_move].into();
+        }
         if legal != 0 {
             let (best, points) = self.think(&view, legal);
             answer["play"] = moves::name(best).into();

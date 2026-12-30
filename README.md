@@ -188,6 +188,8 @@ Every answer looks like this:
  "scores": {"me": 0, "right": 0, "across": 0, "left": 0}}
 ```
 
+[server/README.md](server/README.md) is the documentation for programmers, with a whole deal as an example.
+
 `play` is `null` while someone else is next. Send the same word back when you have played it, or the card that you played instead. If something cannot be right, the answer is `{"error": "me is next, not left"}` with status 400, and nothing has changed.
 
 ## Train the networks overnight
