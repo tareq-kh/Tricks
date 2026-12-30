@@ -24,6 +24,13 @@ You need [Rust](https://rustup.rs). In the folder of the repository:
 cargo run --release --bin server -- network.trix:500
 ```
 
+On Windows, Rust also needs a linker. If the build stops with ``linker `link.exe` not found``, install the GNU version of Rust, which brings its own and needs no administrator rights:
+
+```sh
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+cargo +stable-x86_64-pc-windows-gnu run --release --bin server -- network.trix:500
+```
+
 It listens on `http://127.0.0.1:8000` until you stop it with Ctrl+C. To use another port, add it at the end: `network.trix:500 8123`. The window shows every request and its answer.
 
 The word before the port says who gives the advice:
